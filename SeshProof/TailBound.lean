@@ -960,6 +960,44 @@ theorem r_threshold_spec (t : ℝ) (ht : 0 ≤ t) :
 -- Upper bound (Section 3.3)
 -- ============================================================
 
+/-- **Union bound on tail probability** (Section 3.3, Step 1):
+    P(T_n ≥ μ + kσ) ≤ ∑_{s ≥ r_threshold(μ+kσ)} A_s^{(c)}.
+
+    The proof uses the combinatorial expansion of the product measure:
+    The event {T_n ≥ t} is covered by the union over "types" (s₁,...,sₘ)
+    with ∑ sᵢ(sᵢ-1) ≥ t, and A_s^{(c)} bounds the probability of all
+    configurations with total ∑ sᵢ = s. -/
+theorem union_bound_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
+    (k : ℝ) (hk : 2 ≤ k) :
+    let r := lambdaNNReal c (le_of_lt hc) n
+    let P := poissonProduct r n
+    let t := mu c + k * sigma c n
+    let R := r_threshold t
+    (P (tailEvent c n k)).toReal ≤ ∑' (s : ℕ), A_coeff c (s + R) := by
+  sorry
+
+/-- **Tail sum of A-coefficients** (Section 3.3, Steps 2-4):
+    Given that A_s^{(c)} ≤ exp(-γ · s · log(log s)) for s ≥ S₀,
+    and r_threshold(μ + kσ) ≳ √k, we bound:
+      ∑_{s ≥ R} A_s ≤ a · exp(-b · √k · log(log k))
+    for suitable constants a, b > 0.
+
+    The key steps:
+    - For s ≥ max(S₀, R), use A_coeff_bound to get exponential decay.
+    - The finitely many terms s ∈ [R, max(S₀,R)) are bounded by S₀ · 1
+      (each A_s ≤ F_c(1) since the generating function converges at ρ=1).
+    - The tail sum with exponential decay is bounded by a geometric series.
+    - Since R ≥ √(μ + kσ) ≳ √k (by r_threshold_spec and σ ≥ √(2c²)),
+      the bound exp(-γ · R · log(log R)) ≤ exp(-b · √k · log(log k)). -/
+theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
+    ∃ (a b : ℝ), 0 < a ∧ 0 < b ∧
+      ∀ (n : ℕ) (_ : 1 ≤ n) (k : ℝ) (_ : 2 ≤ k),
+        let t := mu c + k * sigma c n
+        let R := r_threshold t
+        ∑' (s : ℕ), A_coeff c (s + R) ≤
+          a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+  sorry
+
 /-- **Upper bound** (Theorem 1, Section 3.3, corrected):
     P(T_n - μ_n ≥ kσ_n) ≤ a_c · exp(-b_c · √k · log(log k)).
 
@@ -979,7 +1017,16 @@ theorem tail_upper_bound (c : ℝ) (hc : 0 < c) :
         let P := poissonProduct r n
         (P (tailEvent c n k)).toReal ≤
           a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
-  sorry
+  -- Step 1: Get the tail sum bound constants
+  obtain ⟨a, b, ha, hb, htail_sum⟩ := tail_sum_bound c hc
+  -- Step 2: Use these constants
+  refine ⟨a, b, ha, hb, fun n hn k hk => ?_⟩
+  -- Step 3: Chain union bound with tail sum bound
+  calc (poissonProduct (lambdaNNReal c (le_of_lt hc) n) n (tailEvent c n k)).toReal
+      _ ≤ ∑' (s : ℕ), A_coeff c (s + r_threshold (mu c + k * sigma c n)) := by
+          exact union_bound_coeff c hc n hn k hk
+      _ ≤ a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+          exact htail_sum n hn k hk
 
 -- ============================================================
 -- Main Theorem
