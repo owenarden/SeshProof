@@ -1,6 +1,6 @@
 import Mathlib
-import SeshProof.Defs
-import SeshProof.PoissonMoments
+import TailBounds.Defs
+import TailBounds.PoissonMoments
 
 /-!
 # Mean and Variance of T_n
@@ -22,7 +22,7 @@ open scoped ENNReal NNReal ProbabilityTheory
 
 noncomputable section
 
-namespace SeshProof
+namespace TailBounds
 
 -- ============================================================
 -- Mean of T_n
@@ -158,4 +158,4 @@ theorem sigmaSq_ge (c : ℝ) (hc : 0 ≤ c) (n : ℕ) :
     nlinarith [sq_nonneg c]
   linarith
 
-end SeshProof
+end TailBounds

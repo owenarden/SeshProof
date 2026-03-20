@@ -16,7 +16,7 @@ open scoped ENNReal NNReal
 
 noncomputable section
 
-namespace SeshProof
+namespace TailBounds
 
 -- ============================================================
 -- Core definitions
@@ -141,4 +141,4 @@ theorem generating_function_identity (c x : ℝ) :
   rw [Real.exp_eq_exp_ℝ]
   exact ((NormedSpace.expSeries_div_hasSum_exp y).tsum_eq).symm
 
-end SeshProof
+end TailBounds

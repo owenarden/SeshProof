@@ -1,4 +1,4 @@
-# SeshProof
+# TailBounds
 
 ## GitHub configuration
 

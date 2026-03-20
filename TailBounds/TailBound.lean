@@ -1,5 +1,5 @@
 import Mathlib
-import SeshProof.Defs
+import TailBounds.Defs
 
 /-!
 # Main Tail Bound Theorem
@@ -29,7 +29,7 @@ open scoped ENNReal NNReal ProbabilityTheory
 
 noncomputable section
 
-namespace SeshProof
+namespace TailBounds
 
 -- ============================================================
 -- Tail event
@@ -1861,4 +1861,4 @@ theorem main_theorem (c : ℝ) (hc : 0 < c) :
   obtain ⟨a, b, ha, hb, hUpper⟩ := tail_upper_bound c hc
   exact ⟨a, b, A, B, ha, hb, hA, hB, fun n hn k hk => ⟨hLower n hn k hk, hUpper n hn k hk⟩⟩
 
-end SeshProof
+end TailBounds

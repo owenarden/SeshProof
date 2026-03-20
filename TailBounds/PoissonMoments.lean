@@ -1,5 +1,5 @@
 import Mathlib
-import SeshProof.Defs
+import TailBounds.Defs
 
 /-!
 # Poisson Factorial Moments
@@ -18,7 +18,7 @@ open scoped ENNReal NNReal
 
 noncomputable section
 
-namespace SeshProof
+namespace TailBounds
 
 private lemma hasSum_exp_series (r : ℝ) :
     HasSum (fun n : ℕ => r ^ n / (n.factorial : ℝ)) (Real.exp r) := by
@@ -98,7 +98,7 @@ private lemma hasSum_shifted_4 (r : ℝ≥0) :
     intro n; simp only [poissonPMFReal]
     have hn : (n.factorial : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr (Nat.factorial_ne_zero n)
     rw [Nat.add_comm n 4, pow_add]
-    have h : ((4 + n : ℕ).factorial : ℝ) = 
+    have h : ((4 + n : ℕ).factorial : ℝ) =
         (n + 4 : ℝ) * (n + 3 : ℝ) * (n + 2 : ℝ) * (n + 1 : ℝ) * (n.factorial : ℝ) := by
       have h1 : (n + 1).factorial = (n + 1) * n.factorial := Nat.factorial_succ n
       have h2 : (n + 2).factorial = (n + 2) * (n + 1).factorial := Nat.factorial_succ (n + 1)
@@ -202,7 +202,7 @@ private lemma integrable_of_poisson_hasSum (r : ℝ≥0) (f : ℕ → ℝ) (s : 
     congr 1; ext x
     rw [show (⟨poissonPMFReal r x * ‖f x‖, _⟩ : ℝ≥0) =
         ⟨poissonPMFReal r x, poissonPMFReal_nonneg⟩ * ‖f x‖₊ from by
-      ext; simp [NNReal.coe_mul, coe_nnnorm, Real.norm_eq_abs, 
+      ext; simp [NNReal.coe_mul, coe_nnnorm, Real.norm_eq_abs,
         abs_of_nonneg (norm_nonneg _)]]
     simp only [ENNReal.coe_mul, mul_comm]
     congr 1
@@ -291,4 +291,4 @@ theorem poisson_quadFunc_variance (r : ℝ≥0) :
   rw [this]
   ring
 
-end SeshProof
+end TailBounds
