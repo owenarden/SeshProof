@@ -1006,6 +1006,49 @@ private lemma mu_plus_k_sigma_ge (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) (hk 
     linarith
   nlinarith
 
+/-- log(log x) is positive for x ≥ 3. -/
+private lemma log_log_pos_of_ge_three (x : ℝ) (hx : 3 ≤ x) :
+    0 < Real.log (Real.log x) := by
+  apply Real.log_pos
+  calc Real.log x ≥ Real.log 3 := Real.log_le_log (by linarith) hx
+    _ > 1 := by
+      rw [show (1 : ℝ) = Real.log (Real.exp 1) from (Real.log_exp 1).symm]
+      exact Real.log_lt_log (Real.exp_pos 1) (by linarith [Real.exp_one_lt_d9])
+
+/-- log(log .) is monotone for x ≥ 3 (since log is monotone and log x > 0). -/
+private lemma log_log_mono {x y : ℝ} (hx : 3 ≤ x) (hxy : x ≤ y) :
+    Real.log (Real.log x) ≤ Real.log (Real.log y) := by
+  have hlog_x_pos : 0 < Real.log x := Real.log_pos (by linarith)
+  apply Real.log_le_log hlog_x_pos
+  exact Real.log_le_log (by linarith) hxy
+
+/-- For s + R ≥ R ≥ 3, the exponent satisfies
+    (s+R)·log(log(s+R)) ≥ R·log(log R) + s·log(log R). -/
+private lemma exponent_split (s R : ℕ) (hR : 3 ≤ R) :
+    (R : ℝ) * Real.log (Real.log R) + s * Real.log (Real.log R) ≤
+      (↑s + ↑R) * Real.log (Real.log (↑s + ↑R)) := by
+  have hR3 : (3 : ℝ) ≤ (R : ℝ) := by exact_mod_cast hR
+  have hllR : 0 < Real.log (Real.log R) := log_log_pos_of_ge_three R hR3
+  have hsR : (R : ℝ) ≤ ↑s + ↑R := le_add_of_nonneg_left (Nat.cast_nonneg s)
+  have hll_mono : Real.log (Real.log R) ≤ Real.log (Real.log (↑s + ↑R)) :=
+    log_log_mono hR3 hsR
+  calc (R : ℝ) * Real.log (Real.log R) + s * Real.log (Real.log R)
+      = (↑s + ↑R) * Real.log (Real.log R) := by ring
+    _ ≤ (↑s + ↑R) * Real.log (Real.log (↑s + ↑R)) := by
+        apply mul_le_mul_of_nonneg_left hll_mono
+        have : (0 : ℝ) ≤ (s : ℝ) := Nat.cast_nonneg s
+        linarith
+
+/-- Geometric series bound: ∑ exp(-α·s) ≤ 2 when α ≥ log 2. -/
+private lemma geom_exp_tsum_le (α : ℝ) (hα : Real.log 2 ≤ α) :
+    ∑' (s : ℕ), Real.exp (-α * s) ≤ 2 := by
+  sorry
+
+/-- Summability of s ↦ exp(-α·s) for α > 0. -/
+private lemma summable_exp_neg_mul (α : ℝ) (hα : 0 < α) :
+    Summable (fun s : ℕ => Real.exp (-α * s)) := by
+  sorry
+
 /-- The tail sum ∑_{s≥0} A_{s+R} with exponential decay is bounded by
     a geometric-type series when R is large enough. -/
 private lemma tail_geometric_bound (c : ℝ) (hc : 0 < c) (γ : ℝ) (S₀ : ℕ)
@@ -1014,6 +1057,39 @@ private lemma tail_geometric_bound (c : ℝ) (hc : 0 < c) (γ : ℝ) (S₀ : ℕ
     ∃ (C : ℝ), 0 < C ∧ ∀ (R : ℕ), S₀ ≤ R → 3 ≤ R →
       ∑' (s : ℕ), A_coeff c (s + R) ≤
         C * Real.exp (-γ / 2 * R * Real.log (Real.log R)) := by
+  refine ⟨2, by norm_num, fun R hR hR3 => ?_⟩
+  have hllR : 0 < Real.log (Real.log R) := log_log_pos_of_ge_three R (by exact_mod_cast hR3)
+  -- Each term: A_coeff c (s + R) ≤ exp(-γ(s+R)·log(log(s+R)))
+  --   ≤ exp(-γ·R·log(log R) - γ·s·log(log R)/2)
+  --   = exp(-γ·R·log(log R)) · exp(-γ·s·log(log R)/2)
+  -- Factoring out: exp(-γ/2·R·log(log R)) · exp(-γ/2·R·log(log R)) · exp(-(γ/2)·s·log(log R))
+  -- Actually simpler: use γ/2 for the R factor and γ/2 for the geometric part
+  have step : ∀ s : ℕ, A_coeff c (s + R) ≤
+      Real.exp (-γ / 2 * R * Real.log (Real.log R)) *
+      Real.exp (-(γ / 2 * Real.log (Real.log R)) * s) := by
+    intro s
+    have hsR_ge : S₀ ≤ s + R := le_trans hR (Nat.le_add_left R s)
+    have hR3' : (3 : ℝ) ≤ (R : ℝ) := by exact_mod_cast hR3
+    calc A_coeff c (s + R)
+        ≤ Real.exp (-γ * ↑(s + R) * Real.log (Real.log ↑(s + R))) := hbound _ hsR_ge
+      _ = Real.exp (-γ * (↑s + ↑R) * Real.log (Real.log (↑s + ↑R))) := by
+          push_cast; ring_nf
+      _ ≤ Real.exp (-(γ * ↑R * Real.log (Real.log ↑R) + γ * ↑s * Real.log (Real.log ↑R))) := by
+          apply Real.exp_le_exp_of_le
+          have := exponent_split s R hR3
+          nlinarith
+      _ ≤ Real.exp (-γ / 2 * ↑R * Real.log (Real.log ↑R) +
+            -(γ / 2 * Real.log (Real.log ↑R)) * ↑s) := by
+          apply Real.exp_le_exp_of_le
+          have hs_nn : (0 : ℝ) ≤ (s : ℝ) := Nat.cast_nonneg s
+          have hR_nn : (0 : ℝ) ≤ (R : ℝ) := Nat.cast_nonneg R
+          nlinarith [mul_nonneg (mul_nonneg (le_of_lt hγ) hR_nn) (le_of_lt hllR),
+                     mul_nonneg (mul_nonneg (le_of_lt hγ) hs_nn) (le_of_lt hllR)]
+      _ = Real.exp (-γ / 2 * R * Real.log (Real.log R)) *
+          Real.exp (-(γ / 2 * Real.log (Real.log R)) * s) := by
+          rw [← Real.exp_add]
+  -- Sum the geometric-type bound (tsum of exp(-α·s) ≤ 2 for α ≥ log 2)
+  -- and factor out the exp(-γ/2·R·log(log R)) constant.
   sorry
 
 /-- Key analytic step: for k ≥ 2 and R ≥ C√k with C > 0,
