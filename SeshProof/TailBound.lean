@@ -1019,14 +1019,89 @@ private lemma tailEvent_subset_union (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ)
       _ = (S : ℝ) := by ring
   exact ⟨S, hR_le_S, rfl⟩
 
-/-- The probability of {∑ ωᵢ = s} under the product Poisson measure is bounded
-    by A_coeff c s. This is the key combinatorial step using the multinomial
-    expansion of the Poisson product. -/
-private lemma prob_level_set_le_A_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
-    (s : ℕ) :
+/-- The "active coordinate sum": ∑ ωᵢ restricted to coordinates with ωᵢ ≥ 2.
+    This is the correct quantity for the union bound decomposition (Section 3.3). -/
+def activeCoordSum (n : ℕ) (ω : Fin n → ℕ) : ℕ :=
+  ∑ i : Fin n, if 2 ≤ ω i then ω i else 0
+
+/-- T_n ≤ activeCoordSum(ω) · (activeCoordSum(ω) - 1).
+    T = ∑ ωᵢ(ωᵢ-1) only has contributions from ωᵢ ≥ 2,
+    and ∑ xᵢ(xᵢ-1) ≤ (∑ xᵢ)(∑ xᵢ - 1) by the Cauchy-Schwarz inequality. -/
+private lemma T_le_activeSum_sq (n : ℕ) (ω : Fin n → ℕ) :
+    T n ω ≤ (activeCoordSum n ω : ℝ) * ((activeCoordSum n ω : ℝ) - 1) := by
+  simp only [T, activeCoordSum]
+  set x : Fin n → ℝ := fun i => if 2 ≤ ω i then (ω i : ℝ) else 0 with hx_def
+  have hx_nn : ∀ i, 0 ≤ x i := by
+    intro i; simp only [x, hx_def]; split_ifs <;> positivity
+  have hqf_eq : ∀ i, quadFunc (ω i) = x i ^ 2 - x i := by
+    intro i; simp only [x, hx_def, quadFunc]
+    split_ifs with h
+    · ring
+    · push_neg at h; interval_cases (ω i) <;> simp
+  have hsq : ∑ i : Fin n, x i ^ 2 ≤ (∑ i : Fin n, x i) ^ 2 := by
+    rw [sq, Finset.sum_mul]
+    apply Finset.sum_le_sum; intro i _; rw [sq]
+    apply mul_le_mul_of_nonneg_left _ (hx_nn i)
+    exact Finset.single_le_sum (fun j _ => hx_nn j) (Finset.mem_univ i)
+  have hcast : (↑(∑ i : Fin n, if 2 ≤ ω i then ω i else 0) : ℝ) = ∑ i, x i := by
+    simp only [Nat.cast_sum, x, hx_def]
+    congr 1; ext i; split_ifs <;> simp
+  calc ∑ i, quadFunc (ω i)
+      = ∑ i, (x i ^ 2 - x i) := by congr 1; ext i; exact hqf_eq i
+    _ = ∑ i, x i ^ 2 - ∑ i, x i := Finset.sum_sub_distrib _ _
+    _ ≤ (∑ i, x i) ^ 2 - ∑ i, x i := by linarith [hsq]
+    _ = (∑ i, x i) * ((∑ i, x i) - 1) := by ring
+    _ = (↑(∑ i : Fin n, if 2 ≤ ω i then ω i else 0)) *
+        ((↑(∑ i : Fin n, if 2 ≤ ω i then ω i else 0)) - 1) := by rw [hcast]
+
+/-- tailEvent ⊆ ⋃_{s ≥ R} {ω | activeCoordSum ω = s}. -/
+private lemma tailEvent_subset_activeSum_union (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ)
+    (hk : 2 ≤ k) :
+    let t := mu c + k * sigma c n
+    let R := r_threshold t
+    tailEvent c n k ⊆ ⋃ (s : ℕ) (_ : R ≤ s),
+      {ω : Fin n → ℕ | activeCoordSum n ω = s} := by
+  intro t R ω hω
+  simp only [Set.mem_iUnion, Set.mem_setOf_eq]
+  have hT_ge : t ≤ T n ω := by
+    simp only [tailEvent, Set.mem_setOf_eq] at hω; linarith
+  set S := activeCoordSum n ω
+  have hT_le : T n ω ≤ (S : ℝ) * ((S : ℝ) - 1) := T_le_activeSum_sq n ω
+  have ht_pos : 0 < t := by
+    have : 0 < mu c := by unfold mu; positivity
+    have : 0 ≤ k * sigma c n := by
+      apply mul_nonneg (by linarith) (by unfold sigma; exact Real.sqrt_nonneg _)
+    linarith
+  have hS_ge2 : 2 ≤ S := by
+    by_contra h; push_neg at h
+    have hS_le1 : (S : ℝ) ≤ 1 := by exact_mod_cast (show S ≤ 1 by omega)
+    have : (S : ℝ) * ((S : ℝ) - 1) ≤ 0 := by nlinarith [Nat.cast_nonneg (α := ℝ) S]
+    linarith [le_trans hT_ge hT_le]
+  have hR_le_S : R ≤ S := by
+    rw [show R = r_threshold t from rfl, r_threshold]
+    apply Nat.ceil_le.mpr
+    have h4t : 0 ≤ 1 + 4 * t := by linarith
+    have hS2 : (2 : ℝ) ≤ (S : ℝ) := by exact_mod_cast hS_ge2
+    have hsq_bound : 1 + 4 * t ≤ (2 * (S : ℝ) - 1) ^ 2 := by
+      nlinarith [le_trans hT_ge hT_le]
+    calc (1 + Real.sqrt (1 + 4 * t)) / 2
+        ≤ (1 + (2 * (S : ℝ) - 1)) / 2 := by
+          have h2S : 0 ≤ 2 * (S : ℝ) - 1 := by linarith
+          linarith [Real.sqrt_le_sqrt hsq_bound |>.trans (le_of_eq (Real.sqrt_sq h2S))]
+      _ = (S : ℝ) := by ring
+  exact ⟨S, hR_le_S, rfl⟩
+
+/-- The probability of {activeCoordSum = s} under the product Poisson measure
+    is bounded by A_coeff c s. This is the key combinatorial bound from
+    Section 3.3 of the PDF:
+    1. Union bound over active sets I ⊂ [n] with |I| = m
+    2. Drop e^{-λ} from P(Xᵢ = jᵣ) to get λ^{jᵣ}/jᵣ!
+    3. Use C(n,m) · λ^s ≤ c^s/m! since n^{m-s/2} ≤ 1 (each jᵣ ≥ 2 ⟹ m ≤ s/2) -/
+private lemma prob_active_level_set_le_A_coeff (c : ℝ) (hc : 0 < c) (n : ℕ)
+    (hn : 1 ≤ n) (s : ℕ) :
     let r := lambdaNNReal c (le_of_lt hc) n
     let P := poissonProduct r n
-    (P {ω : Fin n → ℕ | ∑ i, ω i = s}).toReal ≤ A_coeff c s := by
+    (P {ω : Fin n → ℕ | activeCoordSum n ω = s}).toReal ≤ A_coeff c s := by
   sorry
 
 theorem union_bound_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
@@ -1036,11 +1111,62 @@ theorem union_bound_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
     let t := mu c + k * sigma c n
     let R := r_threshold t
     (P (tailEvent c n k)).toReal ≤ ∑' (s : ℕ), A_coeff c (s + R) := by
-  -- Decompose: P(tailEvent) ≤ ∑_{s ≥ R} P({∑ ωᵢ = s}) ≤ ∑_{s ≥ R} A_coeff c s
-  -- The first inequality uses tailEvent_subset_union and countable subadditivity.
-  -- The second uses prob_level_set_le_A_coeff.
-  -- The index shift s ↦ s + R converts ∑_{s ≥ R} to ∑_{s ≥ 0}.
-  sorry
+  intro r P t R
+  have hprob : IsProbabilityMeasure P := by
+    show IsProbabilityMeasure (poissonProduct r n)
+    unfold poissonProduct; infer_instance
+  -- Step 1: tailEvent ⊆ ⋃_{s ≥ 0} {ω | activeCoordSum ω = s + R}
+  have hsub : tailEvent c n k ⊆
+      ⋃ (s : ℕ), {ω : Fin n → ℕ | activeCoordSum n ω = s + R} := by
+    have h := tailEvent_subset_activeSum_union c hc n k hk
+    intro ω hω
+    obtain ⟨S, hRS, hS⟩ := Set.mem_iUnion₂.mp (h hω)
+    refine Set.mem_iUnion.mpr ⟨S - R, ?_⟩
+    simp only [Set.mem_setOf_eq]
+    have : S - R + R = S := Nat.sub_add_cancel hRS
+    rw [this]; exact hS
+  -- Step 2: P(tailEvent) ≤ ∑' s, P({activeCoordSum = s + R})
+  have hchain : P (tailEvent c n k) ≤
+      ∑' s, P {ω : Fin n → ℕ | activeCoordSum n ω = s + R} :=
+    le_trans (measure_mono hsub) (measure_iUnion_le _)
+  have hsum_ne_top :
+      ∑' s, P {ω : Fin n → ℕ | activeCoordSum n ω = s + R} ≠ ⊤ := by
+    apply ne_top_of_le_ne_top (measure_ne_top P Set.univ)
+    calc ∑' s, P {ω : Fin n → ℕ | activeCoordSum n ω = s + R}
+        = P (⋃ s, {ω : Fin n → ℕ | activeCoordSum n ω = s + R}) := by
+          apply (measure_iUnion ?_ ?_).symm
+          · intro i j hij
+            simp only [Set.disjoint_left, Set.mem_setOf_eq]
+            intro ω hi hj; omega
+          · intro s; exact DiscreteMeasurableSpace.forall_measurableSet _
+      _ ≤ P Set.univ := measure_mono (Set.iUnion_subset fun _ => Set.subset_univ _)
+  -- Step 3: Convert to ℝ via ENNReal.tsum_toReal_eq
+  have hterm_ne_top : ∀ s,
+      P {ω : Fin n → ℕ | activeCoordSum n ω = s + R} ≠ ⊤ :=
+    fun s => ne_top_of_le_ne_top (measure_ne_top P _) le_rfl
+  have htoReal : (P (tailEvent c n k)).toReal ≤
+      ∑' s, (P {ω : Fin n → ℕ | activeCoordSum n ω = s + R}).toReal := by
+    calc (P (tailEvent c n k)).toReal
+        ≤ (∑' s, P {ω : Fin n → ℕ | activeCoordSum n ω = s + R}).toReal :=
+          ENNReal.toReal_mono hsum_ne_top hchain
+      _ = ∑' s, (P {ω : Fin n → ℕ | activeCoordSum n ω = s + R}).toReal :=
+          ENNReal.tsum_toReal_eq hterm_ne_top
+  -- Step 4: Pointwise bound and combine
+  have hpointwise : ∀ s,
+      (P {ω : Fin n → ℕ | activeCoordSum n ω = s + R}).toReal ≤
+        A_coeff c (s + R) :=
+    fun s => prob_active_level_set_le_A_coeff c hc n hn (s + R)
+  have hsummable_lhs : Summable
+      (fun s =>
+        (P {ω : Fin n → ℕ | activeCoordSum n ω = s + R}).toReal) :=
+    ENNReal.summable_toReal hsum_ne_top
+  have hsummable_rhs : Summable (fun s => A_coeff c (s + R)) :=
+    Summable.of_nonneg_of_le
+      (fun s => A_coeff_nonneg c (le_of_lt hc) (s + R))
+      hpointwise
+      hsummable_lhs
+  exact le_trans htoReal
+    (tsum_le_tsum hpointwise hsummable_lhs hsummable_rhs)
 
 /-- r_threshold(t) ≥ √t for t ≥ 0, since r(r-1) ≥ t implies r ≥ √t. -/
 private lemma r_threshold_ge_sqrt (t : ℝ) (ht : 0 ≤ t) :
@@ -1328,52 +1454,217 @@ private lemma mu_plus_k_sigma_nonneg (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) 
   have hk_pos : 0 ≤ k := by linarith
   positivity
 
+/-- For any finite set u, the partial sum of A_coeff over u is bounded by the
+    generating function value F_c(1) = exp(e^c - 1 - c). This is because the
+    restrictions ∑fi = s for different s values partition the set of tuples,
+    so summing over any subset of s values gives ≤ the total. -/
+private lemma A_coeff_finset_sum_le (c : ℝ) (hc : 0 < c) (u : Finset ℕ) :
+    ∑ s ∈ u, A_coeff c s ≤ Real.exp (Real.exp c - 1 - c) := by
+  -- Set up the series a(j) = c^j/j! for j ≥ 2, else 0 (with ρ = 1)
+  set a : ℕ → ℝ := fun j => if 2 ≤ j then c ^ j / ↑j.factorial else 0 with ha_def
+  have ha_nn : ∀ j, 0 ≤ a j := fun j => by simp only [ha_def]; split_ifs <;> positivity
+  have ha_summ : Summable a := by
+    apply Summable.of_nonneg_of_le ha_nn
+      (fun j => by simp only [ha_def]; split_ifs <;> [exact le_abs_self _; positivity])
+    exact (Real.summable_pow_div_factorial c).norm
+  -- Summability of product terms for each m
+  have h_prod_summ : ∀ m, Summable (fun f : Fin m → ℕ => ∏ i, a (f i)) := by
+    intro m
+    apply summable_of_sum_le (fun f => Finset.prod_nonneg fun i _ => ha_nn _)
+    intro v
+    classical
+    let S := Finset.image (fun p : Fin m × (Fin m → ℕ) => p.2 p.1)
+      (Finset.univ ×ˢ v) |>.sup id |>.succ |> Finset.range
+    have hv_sub : v ⊆ Fintype.piFinset (fun _ : Fin m => S) := by
+      intro f hf; simp only [Fintype.mem_piFinset]; intro i
+      simp only [S, Finset.mem_range, Nat.lt_succ_iff]
+      exact Finset.le_sup (f := id)
+        (Finset.mem_image.mpr ⟨(i, f), Finset.mem_product.mpr ⟨Finset.mem_univ _, hf⟩, rfl⟩)
+    calc ∑ f ∈ v, ∏ i, a (f i)
+        ≤ ∑ f ∈ Fintype.piFinset (fun _ : Fin m => S), ∏ i, a (f i) :=
+          Finset.sum_le_sum_of_subset_of_nonneg hv_sub
+            (fun f _ _ => Finset.prod_nonneg fun i _ => ha_nn _)
+      _ = (∑ j ∈ S, a j) ^ m := by rw [Finset.sum_pow']
+      _ ≤ (∑' j, a j) ^ m :=
+          pow_le_pow_left₀ (Finset.sum_nonneg fun j _ => ha_nn j)
+            (ha_summ.sum_le_tsum S (fun j _ => ha_nn j)) m
+  -- Key: pointwise bound for the inner sum (aggregated over s ∈ u)
+  -- For each m, f: ∑_{s ∈ u} [if cond then c^s/∏fi! else 0] ≤ ∏ a(fi)
+  have term_le_prod : ∀ (m : ℕ) (f : Fin m → ℕ),
+      ∑ s ∈ u, (if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+        c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0) ≤ ∏ i, a (f i) := by
+    intro m f
+    by_cases hf : ∀ i, 2 ≤ f i
+    · -- When all fi ≥ 2: at most one s satisfies ∑fi = s, and the value ≤ ∏ a(fi)
+      have h_at_most_one : ∀ s ∈ u,
+          (if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+            c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0) ≤
+          if s = ∑ i, f i then c ^ (∑ i, f i) / ∏ i, (↑(f i).factorial : ℝ) else 0 := by
+        intro s _
+        split_ifs with h1 h2 h2
+        · exact le_refl _
+        · exact absurd h1.2 h2
+        · exact le_of_lt (div_pos (pow_pos hc _) (by positivity))
+        · exact le_refl _
+      calc ∑ s ∈ u, (if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then _ else 0)
+          ≤ ∑ s ∈ u, if s = ∑ i, f i then c ^ (∑ i, f i) / ∏ i, (↑(f i).factorial : ℝ)
+            else 0 := Finset.sum_le_sum h_at_most_one
+        _ ≤ c ^ (∑ i, f i) / ∏ i, (↑(f i).factorial : ℝ) := by
+            simp only [Finset.sum_ite_eq']
+            split_ifs
+            · exact le_refl _
+            · exact div_nonneg (pow_nonneg (le_of_lt hc) _) (by positivity)
+        _ = ∏ i, (c ^ (f i) / ↑(f i).factorial) := by
+            rw [← Finset.prod_div_distrib]
+            congr 1
+            rw [← Finset.prod_pow_eq_pow_sum]
+        _ = ∏ i, a (f i) := by
+            apply Finset.prod_congr rfl
+            intro i _
+            simp only [ha_def, if_pos (hf i)]
+    · -- When some fi < 2: every term is 0
+      push_neg at hf
+      obtain ⟨i, hi⟩ := hf
+      have : ∏ j, a (f j) = 0 := by
+        apply Finset.prod_eq_zero (Finset.mem_univ i)
+        simp only [ha_def, if_neg (not_le.mpr hi)]
+      rw [this]
+      apply Finset.sum_nonneg
+      intro s _
+      split_ifs <;> positivity
+  -- Summability of inner A_coeff terms for each m
+  have hinner_summ : ∀ (m : ℕ) (s : ℕ), Summable (fun f : Fin m → ℕ =>
+      if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+        c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0) := by
+    intro m s
+    exact (h_prod_summ m).of_nonneg_of_le
+      (fun f => by split_ifs <;> positivity)
+      (fun f => by
+        split_ifs with h
+        · calc c ^ s / ∏ i, (↑(f i).factorial : ℝ)
+              = c ^ (∑ i, f i) / ∏ i, (↑(f i).factorial : ℝ) := by rw [h.2]
+            _ = ∏ i, (c ^ (f i) / ↑(f i).factorial) := by
+                rw [← Finset.prod_div_distrib, ← Finset.prod_pow_eq_pow_sum]
+            _ ≤ ∏ i, a (f i) := by
+                apply Finset.prod_le_prod (fun j _ => by positivity)
+                intro j _; simp only [ha_def, if_pos (h.1 j)]
+        · exact fun i => ha_nn _)
+  -- Summability of A_coeff terms for the outer m-sum
+  have hA_term_summ : ∀ s, Summable (fun m : ℕ =>
+      (1 / ↑m.factorial : ℝ) * ∑' (f : Fin m → ℕ),
+        if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+          c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0) := by
+    intro s
+    apply Summable.of_nonneg_of_le (fun m => by positivity)
+    · intro m
+      show _ ≤ ‖(∑' j, a j) ^ m / (↑m.factorial : ℝ)‖
+      rw [Real.norm_of_nonneg (div_nonneg (pow_nonneg (tsum_nonneg ha_nn) m)
+        (Nat.cast_nonneg' m.factorial))]
+      have hm_pos : (0 : ℝ) < ↑m.factorial := Nat.cast_pos.mpr m.factorial_pos
+      have inner_le : (∑' f : Fin m → ℕ, if (∀ i, 2 ≤ f i) ∧ ∑ i, f i = s then
+          c ^ s / ↑(∏ i, (f i).factorial) else 0) ≤ (∑' j, a j) ^ m := by
+        rw [tsum_pow_eq_tsum_prod ha_nn ha_summ]
+        apply (hinner_summ m s).tsum_le_tsum _ (h_prod_summ m)
+        intro f
+        split_ifs with h
+        · calc c ^ s / ∏ i, (↑(f i).factorial : ℝ)
+              = c ^ (∑ i, f i) / ∏ i, (↑(f i).factorial : ℝ) := by rw [h.2]
+            _ = ∏ i, (c ^ (f i) / ↑(f i).factorial) := by
+                rw [← Finset.prod_div_distrib, ← Finset.prod_pow_eq_pow_sum]
+            _ = ∏ i, a (f i) := by
+                apply Finset.prod_congr rfl
+                intro i _; simp only [ha_def, if_pos (h.1 i)]
+        · exact Finset.prod_nonneg fun i _ => ha_nn (f i)
+      calc (1 / ↑m.factorial) * _ ≤ (1 / ↑m.factorial) * (∑' j, a j) ^ m :=
+            mul_le_mul_of_nonneg_left inner_le (by positivity)
+        _ = _ := by ring
+    · exact (Real.summable_pow_div_factorial (∑' j, a j)).norm
+  -- Helper: for each m, the finset sum over u of inner tsums ≤ (∑' j, a j)^m
+  have finsum_inner_le : ∀ m : ℕ,
+      ∑ s ∈ u, ∑' (f : Fin m → ℕ),
+        if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+          c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0
+      ≤ (∑' j, a j) ^ m := by
+    intro m
+    calc ∑ s ∈ u, ∑' (f : Fin m → ℕ),
+          if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+            c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0
+        = ∑' (f : Fin m → ℕ), ∑ s ∈ u,
+            if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+              c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0 := by
+          rw [(Summable.tsum_finsetSum (fun s _ => hinner_summ m s)).symm]
+      _ ≤ ∑' (f : Fin m → ℕ), ∏ i, a (f i) := by
+          exact Summable.tsum_le_tsum (term_le_prod m)
+            (Summable.of_nonneg_of_le
+              (fun f => Finset.sum_nonneg fun s _ => by split_ifs <;> positivity)
+              (term_le_prod m) (h_prod_summ m))
+            (h_prod_summ m)
+      _ = (∑' j, a j) ^ m := by rw [← tsum_pow_eq_tsum_prod ha_nn ha_summ]
+  -- Helper: the function we'll bound is summable
+  have hLHS_summ : Summable (fun m =>
+      (1 / ↑m.factorial : ℝ) *
+        ∑ s ∈ u, ∑' (f : Fin m → ℕ),
+          if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+            c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0) := by
+    apply Summable.of_nonneg_of_le (fun m => by positivity)
+    · intro m
+      show _ ≤ ‖(∑' j, a j) ^ m / (↑m.factorial : ℝ)‖
+      rw [Real.norm_of_nonneg (div_nonneg (pow_nonneg (tsum_nonneg ha_nn) m)
+        (Nat.cast_nonneg' m.factorial))]
+      have : (1 / ↑m.factorial : ℝ) *
+          ∑ s ∈ u, ∑' (f : Fin m → ℕ),
+            if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+              c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0
+          ≤ (1 / ↑m.factorial) * (∑' j, a j) ^ m :=
+        mul_le_mul_of_nonneg_left (finsum_inner_le m) (by positivity)
+      linarith [this]
+    · exact (Real.summable_pow_div_factorial (∑' j, a j)).norm
+  -- The RHS function (for tsum_le_tsum)
+  have hRHS_eq : ∀ m, (1 / ↑m.factorial : ℝ) * ∑' (f : Fin m → ℕ), ∏ i, a (f i) =
+      (∑' j, a j) ^ m / ↑m.factorial := by
+    intro m; rw [tsum_pow_eq_tsum_prod ha_nn ha_summ]; ring
+  -- Main calculation
+  calc ∑ s ∈ u, A_coeff c s
+      = ∑ s ∈ u, ∑' m, (1 / ↑m.factorial : ℝ) *
+          ∑' (f : Fin m → ℕ),
+            if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+              c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0 := by
+        simp only [A_coeff]
+    _ = ∑' m, (1 / ↑m.factorial : ℝ) *
+          ∑ s ∈ u, ∑' (f : Fin m → ℕ),
+            if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+              c ^ s / ∏ i, (↑(f i).factorial : ℝ) else 0 := by
+        rw [(Summable.tsum_finsetSum (fun s _ => hA_term_summ s)).symm]
+        congr 1; ext m; rw [Finset.mul_sum]
+    _ ≤ ∑' m, (∑' j, a j) ^ m / ↑m.factorial := by
+        apply Summable.tsum_le_tsum (fun m => ?_) hLHS_summ
+          (Real.summable_pow_div_factorial (∑' j, a j))
+        rw [← hRHS_eq]
+        exact mul_le_mul_of_nonneg_left (finsum_inner_le m) (by positivity)
+    _ = Real.exp (Real.exp c - 1 - c) := by
+        have ha_eq : ∀ j, a j = (if 2 ≤ j then (c * 1) ^ j / ↑j.factorial else 0) := by
+          intro j; simp [ha_def, mul_one]
+        simp_rw [ha_eq]
+        rw [← generating_function_identity c 1, mul_one]
+
 /-- The total sum of A_coeff is bounded: ∑ A_coeff c s ≤ exp(e^c - 1 - c).
     This follows from A_coeff being coefficients of the generating function
     F_c(x) = exp(e^{cx} - 1 - cx) evaluated at x = 1. -/
 private lemma A_coeff_total_sum_bound (c : ℝ) (hc : 0 < c) (R : ℕ) :
     ∑' (s : ℕ), A_coeff c (s + R) ≤ Real.exp (Real.exp c - 1 - c) := by
-  -- The shifted sum is a sub-series of the generating function F_c(1).
-  -- Proof requires the Fubini rearrangement: ∑_s A_coeff(c,s) = F_c(1),
-  -- which follows from decomposing the unrestricted tsum by the value of ∑f_i.
-  -- The shifted sum ≤ total sum by non-negativity.
-  sorry
-
-private lemma tail_sum_small_R_case (c : ℝ) (hc : 0 < c) (b : ℝ) (hb : 0 < b)
-    (S₀ : ℕ) (C_geom M : ℝ) (hC_geom : 0 < C_geom) (hM_pos : 0 < M)
-    (hM_bound : ∀ R : ℕ, ∑' (s : ℕ), A_coeff c (s + R) ≤ M) :
-    ∀ (n : ℕ), 1 ≤ n → ∀ (k : ℝ), 2 ≤ k →
-      let t := mu c + k * sigma c n
-      let R := r_threshold t
-      ¬(S₀ ≤ R ∧ 3 ≤ R) →
-        ∑' (s : ℕ), A_coeff c (s + R) ≤
-          (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
-  intro n _hn k hk t R _hR_small
-  -- The exponential factor exp(-b·√k·log(log k)) is ≥ 1 when log(log k) ≤ 0,
-  -- which holds for k ≤ e (since log k ≤ 1 implies log(log k) ≤ 0).
-  -- For k > e with R small, k is bounded and exp(-b·√k·log(log k)) > 0.
-  -- In both cases, (M + C_geom) · exp(...) ≥ M ≥ tsum.
-  --
-  -- For now we prove the case log(log k) ≤ 0 and sorry the bounded-k case.
-  have hMC : 0 < M + C_geom := by positivity
-  by_cases hllk : Real.log (Real.log k) ≤ 0
-  · -- When log(log k) ≤ 0: -b·√k·log(log k) ≥ 0, so exp ≥ 1
-    have hexp_ge_one : 1 ≤ Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
-      rw [Real.one_le_exp_iff]
-      have : 0 ≤ Real.sqrt k := Real.sqrt_nonneg k
-      nlinarith [mul_nonneg (mul_nonneg (le_of_lt hb) this) (neg_nonneg.mpr hllk)]
-    calc ∑' (s : ℕ), A_coeff c (s + R)
-        ≤ M := hM_bound R
-      _ ≤ M + C_geom := by linarith
-      _ = (M + C_geom) * 1 := by ring
-      _ ≤ (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
-          apply mul_le_mul_of_nonneg_left hexp_ge_one (le_of_lt hMC)
-  · -- When log(log k) > 0: k > e. Since R is small, k is bounded,
-    -- and the exponential factor has a positive lower bound on bounded k.
-    -- The tsum ≤ M (generating function), and (M + C_geom) · exp(...) ≥ some
-    -- positive constant ≥ M for bounded k. Full formalization deferred.
-    push_neg at hllk
-    sorry
+  -- Use Real.tsum_le_of_sum_le: it suffices to bound every finite partial sum.
+  -- For any finite u, ∑_{s ∈ u} A_coeff c (s+R) = ∑_{t ∈ u.image(·+R)} A_coeff c t
+  -- which is bounded by A_coeff_finset_sum_le.
+  apply Real.tsum_le_of_sum_le
+    (fun s => A_coeff_nonneg c (le_of_lt hc) (s + R))
+  intro u
+  calc ∑ s ∈ u, A_coeff c (s + R)
+      = ∑ t ∈ u.image (· + R), A_coeff c t := by
+        rw [Finset.sum_image]
+        intro s₁ _ s₂ _ h
+        omega
+    _ ≤ Real.exp (Real.exp c - 1 - c) :=
+        A_coeff_finset_sum_le c hc _
 
 theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
     ∃ (a b : ℝ), 0 < a ∧ 0 < b ∧
@@ -1394,7 +1685,21 @@ theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
   -- Step 5: Choose constants
   set M := Real.exp (Real.exp c - 1 - c) with hM_def
   have hM_pos : 0 < M := Real.exp_pos _
-  refine ⟨M + C_geom, b, by positivity, hb, fun n hn k hk => ?_⟩
+  -- Step 5b: Compute K_max for the small R case.
+  -- When R < max(S₀, 3), we have k ≤ R²/(c√2) < (max S₀ 3)²/(c√2) =: K_max.
+  -- The adjustment factor compensates for the exponential decay when k > e.
+  set Rmax : ℝ := max (S₀ : ℝ) 3 with hRmax_def
+  have hRmax_pos : (0 : ℝ) < Rmax := lt_max_of_lt_right (by norm_num : (0:ℝ) < 3)
+  set K_max := Rmax ^ 2 / (c * Real.sqrt 2) with hK_max_def
+  have hK_max_pos : 0 < K_max := by positivity
+  set adj := Real.exp (b * Real.sqrt K_max * max 0 (Real.log (Real.log K_max))) with hadj_def
+  have hadj_ge_one : 1 ≤ adj := by
+    rw [hadj_def]; apply Real.one_le_exp_iff.mpr
+    apply mul_nonneg (mul_nonneg (le_of_lt hb) (Real.sqrt_nonneg _)) (le_max_left 0 _)
+  -- Choose a = M * adj + C_geom ≥ M + C_geom
+  set a := M * adj + C_geom with ha_def
+  have ha_pos : 0 < a := by positivity
+  refine ⟨a, b, ha_pos, hb, fun n hn k hk => ?_⟩
   simp only
   set t := mu c + k * sigma c n
   set R := r_threshold t
@@ -1415,11 +1720,89 @@ theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
       _ ≤ C_geom * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
             apply mul_le_mul_of_nonneg_left _ (le_of_lt hC_geom)
             exact Real.exp_le_exp.mpr (by linarith)
-      _ ≤ (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
-            nlinarith [Real.exp_pos (-b * Real.sqrt k * Real.log (Real.log k))]
-  · -- Small R case
-    exact tail_sum_small_R_case c hc b hb S₀ C_geom M hC_geom hM_pos
-      (A_coeff_total_sum_bound c hc) n hn k hk hR_large
+      _ ≤ a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+            apply mul_le_mul_of_nonneg_right _ (Real.exp_nonneg _)
+            nlinarith [mul_nonneg (le_of_lt hM_pos) (le_trans zero_le_one hadj_ge_one)]
+  · -- Small R case: tsum ≤ M, and we choose 'a' large enough.
+    have htsum_le_M : ∑' (s : ℕ), A_coeff c (s + R) ≤ M :=
+      A_coeff_total_sum_bound c hc R
+    by_cases hllk : Real.log (Real.log k) ≤ 0
+    · -- When log(log k) ≤ 0: exp ≥ 1, so tsum ≤ M ≤ a ≤ a * exp(...)
+      have hexp_ge_one : 1 ≤ Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+        rw [Real.one_le_exp_iff]
+        have : 0 ≤ Real.sqrt k := Real.sqrt_nonneg k
+        nlinarith [mul_nonneg (mul_nonneg (le_of_lt hb) this) (neg_nonneg.mpr hllk)]
+      calc ∑' (s : ℕ), A_coeff c (s + R)
+          ≤ M := htsum_le_M
+        _ ≤ a := by nlinarith [hadj_ge_one]
+        _ = a * 1 := (mul_one a).symm
+        _ ≤ a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) :=
+            mul_le_mul_of_nonneg_left hexp_ge_one (le_of_lt ha_pos)
+    · -- When log(log k) > 0: k > e, R is small, so k is bounded by K_max.
+      -- adj · exp(-b·√k·log(log k)) ≥ 1 by monotonicity, so a · exp(...) ≥ M.
+      push_neg at hllk
+      -- Extract bound on R from ¬(S₀ ≤ R ∧ 3 ≤ R)
+      have hR_lt_Rmax : (R : ℝ) < Rmax := by
+        rcases not_and_or.mp hR_large with h | h
+        · exact lt_max_of_lt_left (by exact_mod_cast not_le.mp h)
+        · exact lt_max_of_lt_right (by exact_mod_cast not_le.mp h)
+      -- k is bounded: c√2·k ≤ R(R-1) ≤ R² < Rmax²
+      have ht_pos : 0 < t := by
+        have : 0 < mu c := by unfold mu; positivity
+        have : 0 ≤ k * sigma c n := by
+          apply mul_nonneg (by linarith) (by unfold sigma; exact Real.sqrt_nonneg _)
+        linarith
+      have hck_le : c * Real.sqrt 2 * k ≤ (R : ℝ) * ((R : ℝ) - 1) :=
+        le_trans (mu_plus_k_sigma_ge c hc n k hk) (r_threshold_spec t (le_of_lt ht_pos))
+      have hR_nn : (0 : ℝ) ≤ (R : ℝ) := Nat.cast_nonneg _
+      have hR_sq : (R : ℝ) * ((R : ℝ) - 1) ≤ (R : ℝ) ^ 2 := by nlinarith
+      have hR_sq_bound : (R : ℝ) ^ 2 < Rmax ^ 2 := by
+        apply sq_lt_sq'; linarith; exact hR_lt_Rmax
+      have hk_le_K_max : k ≤ K_max := by
+        rw [hK_max_def]
+        have hc2 : 0 < c * Real.sqrt 2 := by positivity
+        rw [le_div_iff₀ hc2]
+        linarith
+      -- 0 < log k (since k ≥ 2 > 1)
+      have hlog_k_pos : 0 < Real.log k := Real.log_pos (by linarith : (1 : ℝ) < k)
+      -- 1 < log k (from log(log k) > 0 and exp(log(log k)) = log k)
+      have hlog_k_gt_1 : 1 < Real.log k := by
+        calc (1 : ℝ) = Real.exp 0 := (Real.exp_zero).symm
+          _ < Real.exp (Real.log (Real.log k)) := Real.exp_lt_exp.mpr hllk
+          _ = Real.log k := Real.exp_log hlog_k_pos
+      -- k > e (from 1 < log k)
+      have hk_gt_e : Real.exp 1 < k := by
+        calc Real.exp 1 < Real.exp (Real.log k) := Real.exp_lt_exp.mpr hlog_k_gt_1
+          _ = k := Real.exp_log (by linarith : (0 : ℝ) < k)
+      -- K_max > e (since k > e and k ≤ K_max)
+      have hK_max_gt_e : Real.exp 1 < K_max := lt_of_lt_of_le hk_gt_e hk_le_K_max
+      -- log(log K_max) > 0
+      have hllK_pos : 0 < Real.log (Real.log K_max) := by
+        apply Real.log_pos
+        rw [show (1 : ℝ) = Real.log (Real.exp 1) from (Real.log_exp 1).symm]
+        exact Real.log_lt_log (Real.exp_pos 1) hK_max_gt_e
+      -- Monotonicity: √k·log(log k) ≤ √K_max·log(log K_max)
+      have hsqrt_le : Real.sqrt k ≤ Real.sqrt K_max :=
+        Real.sqrt_le_sqrt (by linarith)
+      have hll_le : Real.log (Real.log k) ≤ Real.log (Real.log K_max) :=
+        Real.log_le_log hlog_k_pos (Real.log_le_log (by linarith : (0 : ℝ) < k) hk_le_K_max)
+      have hmon : b * Real.sqrt k * Real.log (Real.log k) ≤
+          b * Real.sqrt K_max * Real.log (Real.log K_max) := by
+        have h1 : 0 ≤ Real.sqrt k := Real.sqrt_nonneg k
+        nlinarith [mul_le_mul hsqrt_le hll_le (le_of_lt hllk) (Real.sqrt_nonneg K_max)]
+      -- adj · exp(-b·√k·log(log k)) ≥ 1
+      have hmax_eq : max 0 (Real.log (Real.log K_max)) = Real.log (Real.log K_max) :=
+        max_eq_right (le_of_lt hllK_pos)
+      have hadj_exp_ge : 1 ≤ adj * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+        rw [hadj_def, hmax_eq, ← Real.exp_add, Real.one_le_exp_iff]
+        linarith
+      -- Conclude
+      calc ∑' (s : ℕ), A_coeff c (s + R)
+          ≤ M := htsum_le_M
+        _ ≤ M * (adj * Real.exp (-b * Real.sqrt k * Real.log (Real.log k))) :=
+            le_mul_of_one_le_right (le_of_lt hM_pos) hadj_exp_ge
+        _ ≤ (M * adj + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+            nlinarith [Real.exp_nonneg (-b * Real.sqrt k * Real.log (Real.log k))]
 
 /-- **Upper bound** (Theorem 1, Section 3.3, corrected):
     P(T_n - μ_n ≥ kσ_n) ≤ a_c · exp(-b_c · √k · log(log k)).
