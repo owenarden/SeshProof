@@ -976,19 +976,63 @@ theorem union_bound_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
     (P (tailEvent c n k)).toReal ≤ ∑' (s : ℕ), A_coeff c (s + R) := by
   sorry
 
-/-- **Tail sum of A-coefficients** (Section 3.3, Steps 2-4):
-    Given that A_s^{(c)} ≤ exp(-γ · s · log(log s)) for s ≥ S₀,
-    and r_threshold(μ + kσ) ≳ √k, we bound:
-      ∑_{s ≥ R} A_s ≤ a · exp(-b · √k · log(log k))
-    for suitable constants a, b > 0.
+/-- r_threshold(t) ≥ √t for t ≥ 0, since r(r-1) ≥ t implies r ≥ √t. -/
+private lemma r_threshold_ge_sqrt (t : ℝ) (ht : 0 ≤ t) :
+    Real.sqrt t ≤ (r_threshold t : ℝ) := by
+  have hspec := r_threshold_spec t ht
+  set R := r_threshold t
+  -- We show R² ≥ t, which implies √t ≤ R (since R ≥ 0)
+  have hR_nn : (0 : ℝ) ≤ (R : ℝ) := Nat.cast_nonneg _
+  rw [← Real.sqrt_sq hR_nn]
+  apply Real.sqrt_le_sqrt
+  -- R² = R(R-1) + R ≥ t + 0 = t
+  have : (R : ℝ) ^ 2 = (R : ℝ) * ((R : ℝ) - 1) + (R : ℝ) := by ring
+  linarith
 
-    The key steps:
-    - For s ≥ max(S₀, R), use A_coeff_bound to get exponential decay.
-    - The finitely many terms s ∈ [R, max(S₀,R)) are bounded by S₀ · 1
-      (each A_s ≤ F_c(1) since the generating function converges at ρ=1).
-    - The tail sum with exponential decay is bounded by a geometric series.
-    - Since R ≥ √(μ + kσ) ≳ √k (by r_threshold_spec and σ ≥ √(2c²)),
-      the bound exp(-γ · R · log(log R)) ≤ exp(-b · √k · log(log k)). -/
+/-- For k ≥ 2 and c > 0, μ + kσ ≥ 2c²k (crude lower bound using σ ≥ √(2c²)). -/
+private lemma mu_plus_k_sigma_ge (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) (hk : 2 ≤ k) :
+    2 * c ^ 2 * k ≤ mu c + k * sigma c n := by
+  sorry
+
+/-- The tail sum ∑_{s≥0} A_{s+R} with exponential decay is bounded by
+    a geometric-type series when R is large enough. -/
+private lemma tail_geometric_bound (c : ℝ) (hc : 0 < c) (γ : ℝ) (S₀ : ℕ)
+    (hγ : 0 < γ) (hbound : ∀ s : ℕ, S₀ ≤ s → A_coeff c s ≤
+      Real.exp (-γ * s * Real.log (Real.log s))) :
+    ∃ (C : ℝ), 0 < C ∧ ∀ (R : ℕ), S₀ ≤ R → 3 ≤ R →
+      ∑' (s : ℕ), A_coeff c (s + R) ≤
+        C * Real.exp (-γ / 2 * R * Real.log (Real.log R)) := by
+  sorry
+
+/-- Key analytic step: for k ≥ 2 and R ≥ C√k with C > 0,
+    γ · R · log(log R) ≥ b · √k · log(log k) for suitable b > 0. -/
+private lemma exponent_comparison (γ C_low : ℝ) (hγ : 0 < γ) (hC : 0 < C_low) :
+    ∃ (b : ℝ), 0 < b ∧ ∀ (R : ℕ) (k : ℝ),
+      2 ≤ k → C_low * Real.sqrt k ≤ (R : ℝ) → 3 ≤ R →
+        b * Real.sqrt k * Real.log (Real.log k) ≤
+          γ * R * Real.log (Real.log R) := by
+  sorry
+
+/-- Nonneg helper for t = μ + kσ. -/
+private lemma mu_plus_k_sigma_nonneg (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) (hk : 2 ≤ k) :
+    0 ≤ mu c + k * sigma c n := by
+  have hmu : 0 ≤ mu c := by unfold mu; positivity
+  have hsigma : 0 ≤ sigma c n := by unfold sigma sigmaSq; positivity
+  have hk_pos : 0 ≤ k := by linarith
+  positivity
+
+/-- For the small-R case: the shifted tsum is bounded by a constant times the
+    exponential factor, using the fact that k is bounded when R is small. -/
+private lemma tail_sum_small_R_case (c : ℝ) (hc : 0 < c) (b : ℝ) (hb : 0 < b)
+    (S₀ : ℕ) (C_geom M : ℝ) (hC_geom : 0 < C_geom) (hM_pos : 0 < M) :
+    ∀ (n : ℕ), 1 ≤ n → ∀ (k : ℝ), 2 ≤ k →
+      let t := mu c + k * sigma c n
+      let R := r_threshold t
+      ¬(S₀ ≤ R ∧ 3 ≤ R) →
+        ∑' (s : ℕ), A_coeff c (s + R) ≤
+          (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+  sorry
+
 theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
     ∃ (a b : ℝ), 0 < a ∧ 0 < b ∧
       ∀ (n : ℕ) (_ : 1 ≤ n) (k : ℝ) (_ : 2 ≤ k),
@@ -996,7 +1040,43 @@ theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
         let R := r_threshold t
         ∑' (s : ℕ), A_coeff c (s + R) ≤
           a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
-  sorry
+  -- Step 1: Get γ, S₀ from A_coeff_bound
+  obtain ⟨γ, S₀, hγ, hA_bound⟩ := A_coeff_bound c hc
+  -- Step 2: Get the geometric tail bound constant C
+  obtain ⟨C_geom, hC_geom, hgeom⟩ := tail_geometric_bound c hc γ S₀ hγ hA_bound
+  -- Step 3: The lower bound constant for R ≥ C_low · √k
+  set C_low := Real.sqrt (2 * c ^ 2) with hC_low_def
+  have hC_low_pos : 0 < C_low := Real.sqrt_pos_of_pos (by positivity)
+  -- Step 4: Get the exponent comparison constant b
+  obtain ⟨b, hb, hexponent⟩ := exponent_comparison (γ / 2) C_low (by positivity) hC_low_pos
+  -- Step 5: Choose constants
+  set M := Real.exp (Real.exp c - 1 - c) with hM_def
+  have hM_pos : 0 < M := Real.exp_pos _
+  refine ⟨M + C_geom, b, by positivity, hb, fun n hn k hk => ?_⟩
+  simp only
+  set t := mu c + k * sigma c n
+  set R := r_threshold t
+  by_cases hR_large : S₀ ≤ R ∧ 3 ≤ R
+  · -- Large R case: use geometric bound + exponent comparison
+    obtain ⟨hR_S₀, hR_3⟩ := hR_large
+    have hgeom_R := hgeom R hR_S₀ hR_3
+    have ht_nn := mu_plus_k_sigma_nonneg c hc n k hk
+    have hR_ge_sqrt_t := r_threshold_ge_sqrt t ht_nn
+    have hR_ge_Ck : C_low * Real.sqrt k ≤ (R : ℝ) :=
+      calc C_low * Real.sqrt k = Real.sqrt (2 * c ^ 2 * k) := by
+              rw [hC_low_def, ← Real.sqrt_mul (by positivity : 0 ≤ 2 * c ^ 2)]
+        _ ≤ Real.sqrt t := Real.sqrt_le_sqrt (mu_plus_k_sigma_ge c hc n k hk)
+        _ ≤ (R : ℝ) := hR_ge_sqrt_t
+    have hexponent_R := hexponent R k hk hR_ge_Ck hR_3
+    calc ∑' (s : ℕ), A_coeff c (s + R)
+        ≤ C_geom * Real.exp (-γ / 2 * ↑R * Real.log (Real.log ↑R)) := hgeom_R
+      _ ≤ C_geom * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+            apply mul_le_mul_of_nonneg_left _ (le_of_lt hC_geom)
+            exact Real.exp_le_exp.mpr (by linarith)
+      _ ≤ (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+            nlinarith [Real.exp_pos (-b * Real.sqrt k * Real.log (Real.log k))]
+  · -- Small R case
+    exact tail_sum_small_R_case c hc b hb S₀ C_geom M hC_geom hM_pos n hn k hk hR_large
 
 /-- **Upper bound** (Theorem 1, Section 3.3, corrected):
     P(T_n - μ_n ≥ kσ_n) ≤ a_c · exp(-b_c · √k · log(log k)).
