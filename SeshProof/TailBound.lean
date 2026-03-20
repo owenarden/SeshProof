@@ -1,0 +1,891 @@
+import Mathlib
+import SeshProof.Defs
+
+/-!
+# Main Tail Bound Theorem
+
+**Theorem 1** (Seshadhri): For T_n = ∑ Xᵢ(Xᵢ - 1) with Xᵢ iid ~ Poi(c/√n),
+
+  P(T_n - μ_n ≥ kσ_n) = exp(-Θ_c(√k · log k)),
+
+i.e., there exist positive constants a_c, b_c, A_c, B_c depending only on c such that
+for every n ≥ 1 and k ≥ 2:
+
+  A_c · exp(-B_c · √k · log k) ≤ P(T_n - μ_n ≥ kσ_n) ≤ a_c · exp(-b_c · √k · log k).
+
+The **lower bound** (Section 3.2) uses the one-big-jump mechanism:
+  a single coordinate of size ≈ √k forces a deviation of order k standard deviations.
+
+The **upper bound** (Section 3.3) uses:
+  1. A union bound over sparse configurations.
+  2. The generating function F_c(x) = exp(e^{cx} - 1 - cx) to bound coefficients.
+  3. Saddle-point optimization to get A_s^{(c)} ≤ exp(-α_c · s · log s).
+
+Reference: Sections 3.2–3.3 of Seshadhri.
+-/
+
+open MeasureTheory ProbabilityTheory MeasureTheory.Measure
+open scoped ENNReal NNReal ProbabilityTheory
+
+noncomputable section
+
+namespace SeshProof
+
+-- ============================================================
+-- Tail event
+-- ============================================================
+
+/-- The upper tail event {T_n - μ_n ≥ k · σ_n}. -/
+def tailEvent (c : ℝ) (n : ℕ) (k : ℝ) : Set (Fin n → ℕ) :=
+  {ω | T n ω - mu c ≥ k * sigma c n}
+
+-- ============================================================
+-- Lower bound (Section 3.2)
+-- ============================================================
+
+/-- **Lemma** (one-big-jump): If X₁ = m where m(m-1) ≥ μ_n + kσ_n + 1,
+    then T_n ≥ μ_n + kσ_n + 1. This reduces the tail probability to
+    bounding P(X₁ = m) for a single Poisson variable. -/
+theorem one_big_jump (c : ℝ) (n : ℕ) (k : ℝ) (m : ℕ)
+    (hm : mu c + k * sigma c n + 1 ≤ (m : ℝ) * ((m : ℝ) - 1))
+    (ω : Fin n → ℕ) (h0 : 0 < n) (hω : ω ⟨0, h0⟩ = m) :
+    T n ω ≥ mu c + k * sigma c n + 1 := by
+  have hqf_nonneg : ∀ (x : ℕ), 0 ≤ quadFunc x := by
+    intro x
+    simp only [quadFunc]
+    rcases x with _ | x
+    · simp
+    · have : (0 : ℝ) ≤ (x : ℝ) := Nat.cast_nonneg' x
+      simp only [Nat.cast_succ, quadFunc]
+      nlinarith
+  calc mu c + k * sigma c n + 1
+      ≤ (m : ℝ) * ((m : ℝ) - 1) := hm
+    _ = quadFunc m := by simp [quadFunc]
+    _ = quadFunc (ω ⟨0, h0⟩) := by rw [hω]
+    _ ≤ ∑ i : Fin n, quadFunc (ω i) := by
+        apply Finset.single_le_sum (f := fun i => quadFunc (ω i))
+        · intro i _; exact hqf_nonneg (ω i)
+        · exact Finset.mem_univ _
+    _ = T n ω := by simp [T]
+
+/-- The event {ω₀ = m} is contained in the tail event when m(m-1) ≥ μ + kσ + 1. -/
+private lemma cylinder_subset_tailEvent (c : ℝ) (n : ℕ) (hn : 0 < n) (k : ℝ) (m : ℕ)
+    (hm : mu c + k * sigma c n + 1 ≤ (m : ℝ) * ((m : ℝ) - 1)) :
+    {ω : Fin n → ℕ | ω ⟨0, hn⟩ = m} ⊆ tailEvent c n k := by
+  intro ω hω
+  simp only [Set.mem_setOf_eq] at hω
+  simp only [tailEvent, Set.mem_setOf_eq]
+  have h := one_big_jump c n k m hm ω hn hω
+  linarith
+
+/-- Probability of {ω₀ = m} under the product Poisson measure equals the marginal. -/
+private lemma prod_measure_singleton (r : ℝ≥0) (n : ℕ) (hn : 0 < n) (m : ℕ) :
+    poissonProduct r n {ω : Fin n → ℕ | ω ⟨0, hn⟩ = m} =
+      poissonMeasure r ({m} : Set ℕ) := by
+  have heq : {ω : Fin n → ℕ | ω ⟨0, hn⟩ = m} =
+      Function.eval ⟨0, hn⟩ ⁻¹' ({m} : Set ℕ) := by
+    ext ω; simp [Function.eval, Set.mem_preimage, Set.mem_singleton_iff]
+  rw [heq, show poissonProduct r n = Measure.pi (fun _ => poissonMeasure r) from rfl]
+  have mp := measurePreserving_eval (fun _ : Fin n => poissonMeasure r) (⟨0, hn⟩ : Fin n)
+  exact mp.measure_preimage (measurableSet_singleton m).nullMeasurableSet
+
+/-- Poisson PMF lower bound: P(X = m) ≥ e^{-λ} (λ/m)^m for m ≥ 1.
+    Uses the bound m! ≤ m^m (Nat.factorial_le_pow). -/
+private lemma poisson_pmf_lower (r : ℝ≥0) (m : ℕ) (hm : 1 ≤ m) :
+    Real.exp (-(r : ℝ)) * ((r : ℝ) / m) ^ m ≤ poissonPMFReal r m := by
+  simp only [poissonPMFReal]
+  have hm_pos : (0 : ℝ) < m := Nat.cast_pos.mpr (Nat.lt_of_lt_of_le Nat.zero_lt_one hm)
+  have hfact_pos : (0 : ℝ) < m.factorial := Nat.cast_pos.mpr (Nat.factorial_pos m)
+  have hm_pow_pos : (0 : ℝ) < (m : ℝ) ^ m := pow_pos hm_pos m
+  rw [div_pow]
+  -- Goal: exp(-r) * (r^m / m^m) ≤ exp(-r) * r^m / m!
+  rw [mul_div_assoc]
+  apply mul_le_mul_of_nonneg_left _ (Real.exp_nonneg _)
+  -- Goal: r^m / m^m ≤ r^m / m!
+  apply div_le_div_of_nonneg_left (pow_nonneg (NNReal.coe_nonneg r) m) hfact_pos
+  exact_mod_cast Nat.factorial_le_pow m
+
+/-- The constant bound for the exponent inequality: for c > 0, with
+    D = √(√(2c²+4c³) + c² + 1), we have
+    (D+3) · (log((D+3)/c) / log 2 + 1/2) ≤ (c + 1/c + 1)² + 100.
+
+    Proof uses D+3 ≤ 6/c + c + 3 (from bounding √ terms), log x ≤ x - 1,
+    1/log 2 ≤ 3/2, and the quadratic 1/c² - 54/c + 100 ≥ 0. -/
+private lemma exponent_ineq_const_bound (c : ℝ) (hc : 0 < c) :
+    let σ_max := Real.sqrt (2 * c ^ 2 + 4 * c ^ 3)
+    let D := Real.sqrt (σ_max + c ^ 2 + 1)
+    (D + 3) * (Real.log ((D + 3) / c) / Real.log 2 + 1 / 2) ≤
+      (c + 1 / c + 1) ^ 2 + 100 := by
+  intro σ_max D
+  -- D ≤ 2c+1 for all c > 0 (σ_max ≤ 3c²+4c, then (2c+1)² ≥ 4c²+4c+1 ≥ σ_max+c²+1)
+  have hσ_le : σ_max ≤ 3 * c ^ 2 + 4 * c := by
+    show Real.sqrt (2 * c ^ 2 + 4 * c ^ 3) ≤ 3 * c ^ 2 + 4 * c
+    rw [← Real.sqrt_sq (by nlinarith : (0 : ℝ) ≤ 3 * c ^ 2 + 4 * c)]
+    exact Real.sqrt_le_sqrt (by nlinarith [sq_nonneg (3 * c ^ 2 + 4 * c)])
+  have hD_le : D ≤ 2 * c + 1 := by
+    show Real.sqrt (σ_max + c ^ 2 + 1) ≤ 2 * c + 1
+    rw [← Real.sqrt_sq (by linarith : (0 : ℝ) ≤ 2 * c + 1)]
+    exact Real.sqrt_le_sqrt (by nlinarith [hσ_le, sq_nonneg c])
+  have hD_nn : 0 ≤ D := Real.sqrt_nonneg _
+  have hD3_pos : (0 : ℝ) < D + 3 := by linarith
+  have hD3_le : D + 3 ≤ 2 * c + 4 := by linarith
+  have hD_ge_c : c < D := by
+    calc c = Real.sqrt (c ^ 2) := (Real.sqrt_sq (le_of_lt hc)).symm
+      _ < Real.sqrt (σ_max + c ^ 2 + 1) := by
+          apply Real.sqrt_lt_sqrt (by positivity)
+          have : 0 ≤ σ_max := Real.sqrt_nonneg _; linarith
+  have hlog2_pos : (0 : ℝ) < Real.log 2 := by linarith [Real.log_two_gt_d9]
+  have hlog8 : Real.log 8 = 3 * Real.log 2 := by
+    rw [show (8 : ℝ) = 2 ^ 3 from by norm_num, Real.log_pow]; push_cast; ring
+  have hlog64 : Real.log 64 = 6 * Real.log 2 := by
+    rw [show (64 : ℝ) = 2 ^ 6 from by norm_num, Real.log_pow]; push_cast; ring
+  by_cases hc1 : 1 ≤ c
+  · -- CASE c ≥ 1: (D+3)/c ≤ 6 ≤ 8, so log₂((D+3)/c) ≤ 3
+    have hD3c : (D + 3) / c ≤ 8 := by rw [div_le_iff₀ hc]; nlinarith
+    have hfrac : Real.log ((D + 3) / c) / Real.log 2 ≤ 3 := by
+      rw [div_le_iff₀ hlog2_pos]; rw [← hlog8]
+      exact Real.log_le_log (div_pos hD3_pos hc) hD3c
+    calc (D + 3) * (Real.log ((D + 3) / c) / Real.log 2 + 1 / 2)
+        ≤ (2 * c + 4) * (3 + 1 / 2) :=
+          mul_le_mul hD3_le (by linarith) (by
+            have : 0 ≤ Real.log ((D + 3) / c) / Real.log 2 := by
+              apply div_nonneg (Real.log_nonneg _) (le_of_lt hlog2_pos)
+              rw [le_div_iff₀ hc]; nlinarith [hD_ge_c]
+            linarith) (by linarith)
+      _ = 7 * c + 14 := by ring
+      _ ≤ c ^ 2 + 100 := by nlinarith [sq_nonneg (c - 4)]
+      _ ≤ (c + 1 / c + 1) ^ 2 + 100 := by
+          have : c * (1 / c) = 1 := mul_div_cancel₀ 1 (ne_of_gt hc) |>.symm ▸ by ring
+          nlinarith [sq_nonneg (1 / c + 1), sq_nonneg c, sq_nonneg (1/c)]
+  · push_neg at hc1
+    by_cases hc10 : 1 / 10 ≤ c
+    · -- CASE 1/10 ≤ c < 1: (D+3)/c ≤ 60 ≤ 64, so log₂((D+3)/c) ≤ 6
+      have hD3_le6 : D + 3 ≤ 6 := by nlinarith
+      have hD3c : (D + 3) / c ≤ 64 := by
+        rw [div_le_iff₀ hc]; nlinarith
+      have hfrac : Real.log ((D + 3) / c) / Real.log 2 ≤ 6 := by
+        rw [div_le_iff₀ hlog2_pos]; rw [← hlog64]
+        exact Real.log_le_log (div_pos hD3_pos hc) hD3c
+      calc (D + 3) * (Real.log ((D + 3) / c) / Real.log 2 + 1 / 2)
+          ≤ 6 * (6 + 1 / 2) :=
+            mul_le_mul hD3_le6 (by linarith) (by
+              have : 0 ≤ Real.log ((D + 3) / c) / Real.log 2 := by
+                apply div_nonneg (Real.log_nonneg _) (le_of_lt hlog2_pos)
+                rw [le_div_iff₀ hc]; nlinarith
+              linarith) (by linarith)
+        _ = 39 := by norm_num
+        _ ≤ (c + 1 / c + 1) ^ 2 + 100 := by
+            nlinarith [sq_nonneg (c + 1 / c + 1), sq_nonneg (1 / c)]
+    · -- CASE c < 1/10: use log(1/c) ≤ 1/c - 1 and 1/log 2 ≤ 3/2
+      push_neg at hc10
+      have hD3_le6 : D + 3 ≤ 6 := by nlinarith
+      have h1c : 1 ≤ 1 / c := by rw [le_div_iff₀ hc]; linarith
+      have hlog6 : Real.log 6 ≤ 3 * Real.log 2 := by
+        linarith [Real.log_le_log (by norm_num : (0:ℝ) < 6) (by norm_num : (6:ℝ) ≤ 8), hlog8]
+      have hlog_1c : Real.log (1 / c) ≤ 1 / c - 1 :=
+        Real.log_le_sub_one_of_pos (div_pos one_pos hc)
+      have hlog_D3c : Real.log ((D + 3) / c) ≤ 3 * Real.log 2 + (1 / c - 1) := by
+        calc Real.log ((D + 3) / c)
+            ≤ Real.log (6 * (1 / c)) := by
+              apply Real.log_le_log (div_pos hD3_pos hc)
+              rw [show (D + 3) / c = (D + 3) * (1 / c) from by ring]
+              exact mul_le_mul_of_nonneg_right hD3_le6 (by positivity)
+          _ = Real.log 6 + Real.log (1 / c) :=
+              Real.log_mul (by norm_num) (by positivity)
+          _ ≤ 3 * Real.log 2 + (1 / c - 1) := by linarith [hlog6, hlog_1c]
+      -- 1/log 2 ≤ 3/2 (from log 2 > 2/3)
+      have hlog2_ge : 2 / 3 < Real.log 2 := by linarith [Real.log_two_gt_d9]
+      have hfrac : Real.log ((D + 3) / c) / Real.log 2 ≤ 3 / 2 + 3 / (2 * c) := by
+        rw [div_le_iff₀ hlog2_pos]
+        have h0 : 0 ≤ 1 / c - 1 := by linarith
+        calc Real.log ((D + 3) / c) ≤ 3 * Real.log 2 + (1 / c - 1) := hlog_D3c
+          _ ≤ 3 * Real.log 2 + 3 / 2 * (1 / c - 1) * Real.log 2 := by nlinarith
+          _ = (3 / 2 + 3 / (2 * c)) * Real.log 2 := by field_simp; ring
+      -- LHS ≤ 6 · (3/2 + 3/(2c) + 1/2) = 6 · (2 + 3/(2c)) = 12 + 9/c
+      calc (D + 3) * (Real.log ((D + 3) / c) / Real.log 2 + 1 / 2)
+          ≤ 6 * (3 / 2 + 3 / (2 * c) + 1 / 2) :=
+            mul_le_mul hD3_le6 (by linarith) (by
+              have : 0 ≤ Real.log ((D + 3) / c) / Real.log 2 := by
+                apply div_nonneg (Real.log_nonneg _) (le_of_lt hlog2_pos)
+                rw [le_div_iff₀ hc]; nlinarith
+              linarith) (by linarith)
+        _ = 12 + 9 / c := by field_simp; ring
+        _ ≤ 1 / c ^ 2 + 100 := by
+            -- (1/c)² - 9·(1/c) + 88 ≥ 0 via (1/c - 9/2)² + 271/4 ≥ 0
+            have h1c2 : 1 / c ^ 2 = (1 / c) ^ 2 := by rw [one_div, one_div, inv_pow]
+            rw [h1c2]; set t := 1 / c
+            -- Need: t² + 100 ≥ 12 + 9 * t, i.e., t² - 9t + 88 ≥ 0
+            -- (t - 9/2)² + 271/4 ≥ 0
+            have h9c : 9 / c = 9 * t := by show 9 / c = 9 * (1 / c); ring
+            rw [h9c]; nlinarith [sq_nonneg (t - 9 / 2)]
+        _ ≤ (c + 1 / c + 1) ^ 2 + 100 := by
+            have h1c2 : 1 / c ^ 2 = (1 / c) ^ 2 := by rw [one_div, one_div, inv_pow]
+            rw [h1c2]
+            nlinarith [sq_nonneg c, sq_nonneg (c + 1)]
+
+/-- The exponent of the lower bound satisfies the required inequality.
+    Key steps: r ≤ c, m ≤ √t + 3, and the exponent comparison reduces to
+    B·√k·(log k + log n) ≥ c + m·log(m/r) where m·log(m/r) grows as
+    O(√k · (log k + log n)). -/
+private lemma exponent_ineq (c : ℝ) (hc : 0 < c)
+    (n : ℕ) (hn : 1 ≤ n) (k : ℝ) (hk : 2 ≤ k)
+    (r : ℝ≥0) (hr : r = lambdaNNReal c (le_of_lt hc) n)
+    (m : ℕ) (hm : 1 ≤ m)
+    (hm_le : (m : ℝ) ≤ Real.sqrt (mu c + k * sigma c n + 1) + 3) :
+    -c + (-((c + 1 / c + 1) ^ 2 + 100)) * Real.sqrt k * (Real.log k + Real.log n) ≤
+      -(r : ℝ) + (m : ℝ) * Real.log ((r : ℝ) / m) := by
+  -- Setup: r = c/√n, so r ≤ c and r > 0
+  have hr_val : (r : ℝ) = c / Real.sqrt n := by simp [hr, lambdaNNReal]
+  have hn_pos : (0 : ℝ) < n := Nat.cast_pos.mpr (Nat.lt_of_lt_of_le Nat.zero_lt_one hn)
+  have hsqrt_n_pos : 0 < Real.sqrt n := Real.sqrt_pos_of_pos hn_pos
+  have hsqrt_n_ge_1 : 1 ≤ Real.sqrt n := by
+    rw [← Real.sqrt_one]; exact Real.sqrt_le_sqrt (by exact_mod_cast hn)
+  have hr_pos : 0 < (r : ℝ) := by rw [hr_val]; positivity
+  have hr_le_c : (r : ℝ) ≤ c := by
+    rw [hr_val]; exact div_le_of_le_mul₀ (le_of_lt hsqrt_n_pos) (le_of_lt hc)
+      (le_mul_of_one_le_right (le_of_lt hc) hsqrt_n_ge_1)
+  have hm_pos : (0 : ℝ) < m := Nat.cast_pos.mpr (Nat.lt_of_lt_of_le Nat.zero_lt_one hm)
+  have hk_pos : (0 : ℝ) < k := by linarith
+  have hlog_k_pos : 0 < Real.log k := Real.log_pos (by linarith)
+  have hlog_n_nonneg : 0 ≤ Real.log n := Real.log_nonneg (by exact_mod_cast hn)
+  have hlog_sum_pos : 0 < Real.log k + Real.log n := by linarith
+  have hsqrt_k_pos : 0 < Real.sqrt k := Real.sqrt_pos_of_pos hk_pos
+  have hsqrt_k_ge_1 : 1 ≤ Real.sqrt k := by
+    rw [← Real.sqrt_one]; exact Real.sqrt_le_sqrt (by linarith)
+  -- Step 1: Split into -c ≤ -r and the log part
+  suffices h_log : -((c + 1 / c + 1) ^ 2 + 100) * Real.sqrt k *
+      (Real.log k + Real.log n) ≤ (m : ℝ) * Real.log ((r : ℝ) / m) by linarith
+  -- Rewrite log(r/m) = log(r) - log(m)
+  rw [Real.log_div (ne_of_gt hr_pos) (ne_of_gt hm_pos)]
+  -- Rewrite log(r) = log(c) - (1/2)*log(n) using r = c/√n
+  have hlog_r : Real.log (r : ℝ) = Real.log c - 1 / 2 * Real.log n := by
+    rw [hr_val, Real.log_div (ne_of_gt hc) (ne_of_gt hsqrt_n_pos),
+        Real.log_sqrt (le_of_lt hn_pos)]; ring
+  rw [hlog_r]
+  -- Goal: -B*√k*(log k + log n) ≤ m*(log c - 1/2*log n - log m)
+  -- Equivalently: m*(log m - log c + 1/2*log n) ≤ B*√k*(log k + log n)
+  suffices h_bound : (m : ℝ) * (Real.log m - Real.log c + 1 / 2 * Real.log n) ≤
+      ((c + 1 / c + 1) ^ 2 + 100) * Real.sqrt k * (Real.log k + Real.log n) by linarith
+  -- If log m - log c + 1/2*log n ≤ 0, the LHS ≤ 0 ≤ RHS
+  by_cases h_sign : Real.log (m : ℝ) - Real.log c + 1 / 2 * Real.log n ≤ 0
+  · calc (m : ℝ) * (Real.log ↑m - Real.log c + 1 / 2 * Real.log ↑n)
+        ≤ 0 := mul_nonpos_of_nonneg_of_nonpos (le_of_lt hm_pos) h_sign
+      _ ≤ ((c + 1 / c + 1) ^ 2 + 100) * Real.sqrt k * (Real.log k + Real.log ↑n) := by
+          apply mul_nonneg (mul_nonneg (by positivity) (le_of_lt hsqrt_k_pos)) (by linarith)
+  push_neg at h_sign
+  -- Now log m - log c + 1/2*log n > 0.
+  -- We split into m*log(m/c) + (m/2)*log n and bound each piece.
+  -- Case split: m ≤ c or m > c
+  -- Bound sigma c n ≤ σ_max := √(2c² + 4c³)
+  set σ_max := Real.sqrt (2 * c ^ 2 + 4 * c ^ 3)
+  have hσ_max_nonneg : 0 ≤ σ_max := Real.sqrt_nonneg _
+  have hsig_le : sigma c n ≤ σ_max := by
+    unfold sigma sigmaSq; apply Real.sqrt_le_sqrt
+    have : 4 * c ^ 3 / Real.sqrt ↑n ≤ 4 * c ^ 3 := by
+      rw [div_le_iff₀ hsqrt_n_pos]
+      exact le_mul_of_one_le_right (by positivity) hsqrt_n_ge_1
+    linarith
+  -- mu + k*sigma + 1 ≤ k*(σ_max + c² + 1)
+  have ht_le_kE : mu c + k * sigma c n + 1 ≤ k * (σ_max + c ^ 2 + 1) := by
+    have h1 : k * sigma c n ≤ k * σ_max := mul_le_mul_of_nonneg_left hsig_le (by linarith)
+    have h2 : mu c = c ^ 2 := rfl
+    nlinarith
+  -- D := √(σ_max + c² + 1), so √(mu+k*sigma+1) ≤ √k * D
+  set D := Real.sqrt (σ_max + c ^ 2 + 1)
+  have hD_pos : 0 < D := Real.sqrt_pos_of_pos (by positivity)
+  have hD3_pos : 0 < D + 3 := by linarith
+  have hsqrt_t_le : Real.sqrt (mu c + k * sigma c n + 1) ≤ Real.sqrt k * D := by
+    calc Real.sqrt (mu c + k * sigma c n + 1)
+        ≤ Real.sqrt (k * (σ_max + c ^ 2 + 1)) := Real.sqrt_le_sqrt (by linarith)
+      _ = Real.sqrt k * D := Real.sqrt_mul (le_of_lt hk_pos) _
+  -- m ≤ (D+3)*√k
+  have hm_le_D3k : (m : ℝ) ≤ (D + 3) * Real.sqrt k := by
+    calc (m : ℝ) ≤ Real.sqrt (mu c + k * sigma c n + 1) + 3 := hm_le
+      _ ≤ Real.sqrt k * D + 3 := by linarith [hsqrt_t_le]
+      _ ≤ Real.sqrt k * D + 3 * Real.sqrt k := by nlinarith [hsqrt_k_ge_1]
+      _ = (D + 3) * Real.sqrt k := by ring
+  -- log m ≤ log(D+3) + 1/2*log k
+  have hlog_m_le : Real.log (m : ℝ) ≤ Real.log (D + 3) + 1 / 2 * Real.log k := by
+    calc Real.log (m : ℝ)
+        ≤ Real.log ((D + 3) * Real.sqrt k) :=
+          Real.log_le_log hm_pos hm_le_D3k
+      _ = Real.log (D + 3) + Real.log (Real.sqrt k) :=
+          Real.log_mul (ne_of_gt hD3_pos) (ne_of_gt hsqrt_k_pos)
+      _ = Real.log (D + 3) + 1 / 2 * Real.log k := by
+          rw [Real.log_sqrt (le_of_lt hk_pos)]; ring
+  -- D + 3 > c (since D ≥ √(c²+1) > c)
+  have hD3_gt_c : c < D + 3 := by
+    have : c < D := by
+      calc c = Real.sqrt (c ^ 2) := by rw [Real.sqrt_sq (le_of_lt hc)]
+        _ < Real.sqrt (σ_max + c ^ 2 + 1) := by
+            apply Real.sqrt_lt_sqrt (by positivity)
+            have : 0 ≤ σ_max := hσ_max_nonneg; linarith
+    linarith
+  -- log((D+3)/c) > 0
+  have hlog_D3c_pos : 0 < Real.log ((D + 3) / c) :=
+    Real.log_pos (by rw [lt_div_iff₀ hc]; linarith [hD3_gt_c])
+  -- Bound inner expression and use exponent_ineq_const_bound
+  have h_inner_bound : Real.log (m : ℝ) - Real.log c + 1 / 2 * Real.log n ≤
+      Real.log ((D + 3) / c) + 1 / 2 * (Real.log k + Real.log n) := by
+    have h1 : Real.log (↑m) ≤ Real.log (D + 3) + 1 / 2 * Real.log k := hlog_m_le
+    have h2 : Real.log (D + 3) - Real.log c = Real.log ((D + 3) / c) :=
+      (Real.log_div (ne_of_gt hD3_pos) (ne_of_gt hc)).symm
+    linarith
+  -- The inner bound is positive
+  have h_inner_pos : 0 < Real.log ((D + 3) / c) + 1 / 2 * (Real.log k + Real.log ↑n) := by
+    have : 0 < Real.log ((D + 3) / c) := hlog_D3c_pos
+    linarith [hlog_sum_pos]
+  -- m * inner ≤ (D+3)*√k * (log((D+3)/c) + 1/2*(log k + log n))
+  have hmul_bound : (m : ℝ) * (Real.log ↑m - Real.log c + 1 / 2 * Real.log ↑n) ≤
+      (D + 3) * Real.sqrt k *
+        (Real.log ((D + 3) / c) + 1 / 2 * (Real.log k + Real.log ↑n)) := by
+    apply mul_le_mul hm_le_D3k h_inner_bound (le_of_lt h_sign)
+      (mul_nonneg (le_of_lt hD3_pos) (le_of_lt hsqrt_k_pos))
+  -- Absorb the constant log((D+3)/c) into (log k + log n):
+  -- log((D+3)/c) ≤ (log((D+3)/c) / log 2) * log k ≤ (log((D+3)/c) / log 2) * (log k + log n)
+  have hlog2_pos : (0 : ℝ) < Real.log 2 := Real.log_pos (by norm_num)
+  have hlog_D3c_div : Real.log ((D + 3) / c) ≤
+      Real.log ((D + 3) / c) / Real.log 2 * (Real.log k + Real.log ↑n) := by
+    rw [div_mul_eq_mul_div, le_div_iff₀ hlog2_pos]
+    calc Real.log ((D + 3) / c) * Real.log 2
+        ≤ Real.log ((D + 3) / c) * Real.log k := by
+          apply mul_le_mul_of_nonneg_left _ (le_of_lt hlog_D3c_pos)
+          exact Real.log_le_log (by norm_num) (by linarith)
+      _ ≤ Real.log ((D + 3) / c) * (Real.log k + Real.log ↑n) := by
+          apply mul_le_mul_of_nonneg_left (by linarith) (le_of_lt hlog_D3c_pos)
+  -- Combine: log((D+3)/c) + 1/2*(log k + log n) ≤ (log((D+3)/c)/log 2 + 1/2)*(log k + log n)
+  have h_combine : Real.log ((D + 3) / c) + 1 / 2 * (Real.log k + Real.log ↑n) ≤
+      (Real.log ((D + 3) / c) / Real.log 2 + 1 / 2) * (Real.log k + Real.log ↑n) := by
+    have : Real.log ((D + 3) / c) ≤
+        Real.log ((D + 3) / c) / Real.log 2 * (Real.log k + Real.log ↑n) := hlog_D3c_div
+    nlinarith
+  -- Full chain
+  calc (m : ℝ) * (Real.log ↑m - Real.log c + 1 / 2 * Real.log ↑n)
+      ≤ (D + 3) * Real.sqrt k *
+          (Real.log ((D + 3) / c) + 1 / 2 * (Real.log k + Real.log ↑n)) := hmul_bound
+    _ ≤ (D + 3) * Real.sqrt k *
+          ((Real.log ((D + 3) / c) / Real.log 2 + 1 / 2) * (Real.log k + Real.log ↑n)) := by
+        apply mul_le_mul_of_nonneg_left h_combine
+          (mul_nonneg (le_of_lt hD3_pos) (le_of_lt hsqrt_k_pos))
+    _ = (D + 3) * (Real.log ((D + 3) / c) / Real.log 2 + 1 / 2) *
+          Real.sqrt k * (Real.log k + Real.log ↑n) := by ring
+    _ ≤ ((c + 1 / c + 1) ^ 2 + 100) * Real.sqrt k * (Real.log k + Real.log ↑n) := by
+        apply mul_le_mul_of_nonneg_right _ (by linarith)
+        apply mul_le_mul_of_nonneg_right _ (le_of_lt hsqrt_k_pos)
+        exact exponent_ineq_const_bound c hc
+
+private lemma analytic_lower_exponent_bound (c : ℝ) (hc : 0 < c)
+    (n : ℕ) (hn : 1 ≤ n) (k : ℝ) (hk : 2 ≤ k)
+    (r : ℝ≥0) (hr : r = lambdaNNReal c (le_of_lt hc) n)
+    (m : ℕ) (hm : 1 ≤ m)
+    (hm_le : (m : ℝ) ≤ Real.sqrt (mu c + k * sigma c n + 1) + 3) :
+    Real.exp (-c) * Real.exp ((-((c + 1 / c + 1) ^ 2 + 100)) *
+      Real.sqrt k * (Real.log k + Real.log n)) ≤
+      Real.exp (-(r : ℝ)) * ((r : ℝ) / m) ^ m := by
+  -- r = c/√n > 0
+  have hr_val : (r : ℝ) = c / Real.sqrt n := by
+    simp [hr, lambdaNNReal]
+  have hn_pos : (0 : ℝ) < n := Nat.cast_pos.mpr (Nat.lt_of_lt_of_le Nat.zero_lt_one hn)
+  have hsqrt_n_pos : 0 < Real.sqrt n := Real.sqrt_pos_of_pos hn_pos
+  have hr_pos : 0 < (r : ℝ) := by rw [hr_val]; positivity
+  have hm_pos : (0 : ℝ) < m := Nat.cast_pos.mpr (Nat.lt_of_lt_of_le Nat.zero_lt_one hm)
+  have hrm_pos : 0 < (r : ℝ) / m := div_pos hr_pos hm_pos
+  -- Combine LHS into single exp
+  rw [← Real.exp_add]
+  -- RHS: exp(-r) * (r/m)^m = exp(-r + m*log(r/m))
+  have hrm_pow : ((r : ℝ) / m) ^ m = Real.exp ((m : ℝ) * Real.log ((r : ℝ) / m)) := by
+    rw [← Real.rpow_natCast ((r : ℝ) / m) m, Real.rpow_def_of_pos hrm_pos, mul_comm]
+  rw [hrm_pow, ← Real.exp_add]
+  -- Now both sides are exp(something), use monotonicity
+  apply Real.exp_le_exp_of_le
+  exact exponent_ineq c hc n hn k hk r hr m hm hm_le
+
+/-- **Lower bound** (Theorem 1, Section 3.2, corrected):
+    P(T_n - μ_n ≥ kσ_n) ≥ A_c · exp(-B_c · √k · (log k + log n)).
+
+    The original PDF claims the bound exp(-B√k·log k) uniformly in n, but this
+    fails for large n (the tail transitions from one-big-jump to compound Poisson
+    regime). The correct n-dependent bound uses (log k + log n).
+
+    Proof: Choose m = ⌈√(μ + kσ + 1)⌉ + 2, so m(m-1) ≥ μ + kσ + 1.
+    Then P(T_n - μ ≥ kσ) ≥ P(X₁ = m) ≥ e^{-λ} · (λ/m)^m.
+    Since m ≤ C_c · √k and λ = c/√n, the log-probability is
+    ≥ -B · √k · (log k + log n). -/
+theorem tail_lower_bound (c : ℝ) (hc : 0 < c) :
+    ∃ (A B : ℝ), 0 < A ∧ 0 < B ∧
+      ∀ (n : ℕ) (hn : 1 ≤ n) (k : ℝ) (hk : 2 ≤ k),
+        let r := lambdaNNReal c (le_of_lt hc) n
+        let P := poissonProduct r n
+        A * Real.exp (-B * Real.sqrt k * (Real.log k + Real.log n)) ≤
+          (P (tailEvent c n k)).toReal := by
+  -- Witness A = exp(-c), B = (c+1)² + c + 1
+  refine ⟨Real.exp (-c), (c + 1 / c + 1) ^ 2 + 100,
+    Real.exp_pos _, by positivity, ?_⟩
+  intro n hn k hk r P
+  -- Choose m = ⌈√(μ + kσ + 1)⌉ + 2
+  set t := mu c + k * sigma c n + 1
+  have ht_nonneg : 0 ≤ t := by
+    show 0 ≤ mu c + k * sigma c n + 1
+    have hmu : 0 ≤ mu c := by unfold mu; positivity
+    have hsig : 0 ≤ sigma c n := by unfold sigma; exact Real.sqrt_nonneg _
+    nlinarith
+  set m := Nat.ceil (Real.sqrt t) + 2
+  have hm_ge_1 : 1 ≤ m := by omega
+  have hn_pos : 0 < n := Nat.lt_of_lt_of_le Nat.zero_lt_one hn
+  -- m(m-1) ≥ t = μ + kσ + 1
+  have hm_prod : t ≤ (m : ℝ) * ((m : ℝ) - 1) := by
+    have hceil : Real.sqrt t ≤ (Nat.ceil (Real.sqrt t) : ℝ) := Nat.le_ceil _
+    have hm_ge_sqrt : Real.sqrt t ≤ (m : ℝ) - 2 := by
+      show Real.sqrt t ≤ ↑(Nat.ceil (Real.sqrt t) + 2) - 2
+      push_cast; linarith
+    have hm_minus_1 : Real.sqrt t ≤ (m : ℝ) - 1 := by linarith
+    calc t = Real.sqrt t * Real.sqrt t := (Real.mul_self_sqrt ht_nonneg).symm
+      _ ≤ ((m : ℝ) - 1) * (m : ℝ) := by
+          have hm2 : (2 : ℝ) ≤ (m : ℝ) := by exact_mod_cast (show 2 ≤ m by omega)
+          exact mul_le_mul hm_minus_1 (by linarith) (Real.sqrt_nonneg t) (by linarith)
+      _ = (m : ℝ) * ((m : ℝ) - 1) := by ring
+  -- m ≤ √t + 3 (for the analytic bound)
+  have hm_le : (m : ℝ) ≤ Real.sqrt t + 3 := by
+    have hceil_le : (Nat.ceil (Real.sqrt t) : ℝ) ≤ Real.sqrt t + 1 :=
+      (Nat.ceil_lt_add_one (Real.sqrt_nonneg t)).le
+    show (↑(Nat.ceil (Real.sqrt t) + 2) : ℝ) ≤ Real.sqrt t + 3
+    push_cast; linarith
+  -- {ω₀ = m} ⊆ tailEvent
+  have hsub := cylinder_subset_tailEvent c n hn_pos k m hm_prod
+  -- P(tailEvent) ≥ P({ω₀ = m})
+  have hmono : P {ω | ω ⟨0, hn_pos⟩ = m} ≤ P (tailEvent c n k) := measure_mono hsub
+  -- P({ω₀ = m}) = poissonMeasure r {m}
+  have hpmf := prod_measure_singleton r n hn_pos m
+  -- Chain: A * exp(...) ≤ poissonPMFReal r m ≤ P(tailEvent).toReal
+  -- The second follows from measure monotonicity
+  have htoReal_mono : (poissonProduct r n {ω | ω ⟨0, hn_pos⟩ = m}).toReal ≤
+      (P (tailEvent c n k)).toReal := by
+    apply ENNReal.toReal_mono
+    · have : IsProbabilityMeasure (poissonProduct r n) := by
+        unfold poissonProduct; infer_instance
+      exact measure_ne_top _ _
+    · exact hmono
+  have hpmf_real : (poissonProduct r n {ω | ω ⟨0, hn_pos⟩ = m}).toReal =
+      poissonPMFReal r m := by
+    rw [hpmf, poissonMeasure]
+    rw [PMF.toMeasure_apply_singleton _ _ (measurableSet_singleton m)]
+    simp only [poissonPMF]
+    exact ENNReal.toReal_ofReal poissonPMFReal_nonneg
+  have hpmf_ge : Real.exp (-(r : ℝ)) * ((r : ℝ) / m) ^ m ≤ poissonPMFReal r m :=
+    poisson_pmf_lower r m hm_ge_1
+  -- Chain everything together
+  calc Real.exp (-c) * Real.exp ((-((c + 1 / c + 1) ^ 2 + 100)) *
+        Real.sqrt k * (Real.log k + Real.log n))
+      ≤ Real.exp (-(r : ℝ)) * ((r : ℝ) / m) ^ m :=
+        analytic_lower_exponent_bound c hc n hn k hk r rfl m hm_ge_1 hm_le
+    _ ≤ poissonPMFReal r m := hpmf_ge
+    _ = (poissonProduct r n {ω | ω ⟨0, hn_pos⟩ = m}).toReal := hpmf_real.symm
+    _ ≤ (P (tailEvent c n k)).toReal := htoReal_mono
+
+-- ============================================================
+-- Upper bound ingredients (Section 3.3)
+-- ============================================================
+
+/-- The coefficient A_s^{(c)} from the combinatorial expansion (equation (1)).
+    A_s^{(c)} := ∑_{m≥0} (1/m!) ∑_{j₁,...,jₘ ≥ 2, j₁+...+jₘ=s} c^s / (j₁!···jₘ!) -/
+def A_coeff (c : ℝ) (s : ℕ) : ℝ :=
+  ∑' m : ℕ, (1 / m.factorial : ℝ) *
+    ∑' (f : Fin m → ℕ),
+      if (∀ i, 2 ≤ f i) ∧ (∑ i, f i = s) then
+        c ^ s / ∏ i, (f i).factorial
+      else 0
+
+/-- A_coeff is non-negative when c ≥ 0. Each term in the sum is a product
+    of non-negative quantities (1/m!, c^s/∏j_i!, with indicator). -/
+private lemma A_coeff_nonneg (c : ℝ) (hc : 0 ≤ c) (s : ℕ) :
+    0 ≤ A_coeff c s := by
+  apply tsum_nonneg
+  intro m
+  apply mul_nonneg
+  · positivity
+  · apply tsum_nonneg
+    intro f
+    split_ifs with h
+    · apply div_nonneg (pow_nonneg hc s)
+      exact_mod_cast Finset.prod_nonneg (fun i _ => Nat.zero_le _)
+    · exact le_refl _
+
+/-- When ∑ f i = s and ∀ i, 2 ≤ f i, the restricted coefficient times ρ^s
+    equals the product form: c^s · ρ^s / ∏ fi! = ∏ (cρ)^{fi} / fi!.
+    This is because c^s · ρ^s = (cρ)^{∑ fi} = ∏ (cρ)^{fi}. -/
+private lemma restricted_term_eq_prod {c ρ : ℝ} {s m : ℕ} {f : Fin m → ℕ}
+    (_hf_ge : ∀ i, 2 ≤ f i) (hf_sum : ∑ i, f i = s) :
+    c ^ s * ρ ^ s / ∏ i, (↑(f i).factorial : ℝ) =
+      ∏ i, ((c * ρ) ^ (f i) / ↑(f i).factorial) := by
+  rw [← mul_pow, ← hf_sum]
+  rw [← Finset.prod_pow_eq_pow_sum Finset.univ (fun i => f i) (c * ρ)]
+  rw [← Finset.prod_div_distrib]
+
+/-- Multinomial expansion: (∑' j, a j)^m = ∑' (f : Fin m → ℕ), ∏ i, a (f i),
+    for non-negative summable series. Proved by induction on m using tsum_mul_tsum. -/
+private lemma tsum_pow_eq_tsum_prod {a : ℕ → ℝ} (ha : ∀ j, 0 ≤ a j)
+    (hsa : Summable a) (m : ℕ) :
+    (∑' j, a j) ^ m = ∑' (f : Fin m → ℕ), ∏ i, a (f i) := by
+  sorry -- Induction on m. Base: trivial. Step: use tsum_mul_tsum + Equiv.piFinSucc.
+
+/-- The generating function F_c(ρ), when expanded via the multinomial theorem,
+    dominates A_coeff(c,s) * ρ^s because the latter restricts to tuples with ∑fi = s
+    while all terms are non-negative. -/
+private lemma A_coeff_rho_le_gen_func (c ρ : ℝ) (hc : 0 < c) (hρ : 0 < ρ) (s : ℕ) :
+    A_coeff c s * ρ ^ s ≤
+      ∑' (m : ℕ), (∑' (j : ℕ), if 2 ≤ j then (c * ρ) ^ j / j.factorial else 0) ^ m /
+        m.factorial := by
+  -- Set up notation
+  set a : ℕ → ℝ := fun j => if 2 ≤ j then (c * ρ) ^ j / ↑j.factorial else 0 with ha_def
+  have ha_nn : ∀ j, 0 ≤ a j := fun j => by simp only [ha_def]; split_ifs <;> positivity
+  have ha_summ : Summable a := by
+    apply Summable.of_nonneg_of_le ha_nn
+      (fun j => by simp only [ha_def]; split_ifs <;> [exact le_abs_self _; positivity])
+    exact (Real.summable_pow_div_factorial (c * ρ)).norm
+  change A_coeff c s * ρ ^ s ≤ ∑' m, (∑' j, a j) ^ m / ↑m.factorial
+  sorry
+  -- Proof sketch (all terms non-negative, so tsum comparisons valid):
+  -- 1. Unfold A_coeff: A_coeff c s * ρ^s = ∑' m, (1/m!) * inner_restricted * ρ^s
+  -- 2. For each (m, f) with (∀i, 2≤fi) ∧ (∑fi=s):
+  --    c^s * ρ^s / ∏fi! = ∏ (cρ)^{fi}/fi! (by restricted_term_eq_prod)
+  -- 3. Drop ∑fi=s: restricted inner ≤ unrestricted inner (non-negative terms)
+  -- 4. Unrestricted inner = (∑' j, a j)^m (by tsum_pow_eq_tsum_prod)
+  -- 5. Apply tsum_le_tsum for outer sum (summability from exp series)
+
+private lemma A_coeff_cauchy_bound (c : ℝ) (hc : 0 < c) (s : ℕ) (ρ : ℝ) (hρ : 0 < ρ) :
+    A_coeff c s * ρ ^ s ≤ Real.exp (Real.exp (c * ρ) - 1 - c * ρ) := by
+  rw [generating_function_identity c ρ]
+  exact A_coeff_rho_le_gen_func c ρ hc hρ s
+
+/-- **Saddle-point exponent simplification.**
+    With ρ = log(s/c + 1)/c, we have c*ρ = log(s/c+1), so
+    exp(c*ρ) = s/c + 1, and the exponent of F_c(ρ)/ρ^s is:
+      s/c - log(s/c+1) - s·log(log(s/c+1)/c)
+    = s/c - log(s/c+1) - s·log(log(s/c+1)) + s·log(c).
+
+    For large s, this is dominated by -s·log(log s). -/
+-- Helper: log(1 + x) ≤ x for x > -1
+private lemma log_add_one_le {x : ℝ} (hx : -1 < x) : Real.log (1 + x) ≤ x := by
+  have h := Real.add_one_le_exp x
+  have h1 : 0 < 1 + x := by linarith
+  calc Real.log (1 + x) ≤ Real.log (Real.exp x) :=
+        Real.log_le_log h1 (by linarith)
+    _ = x := Real.log_exp x
+
+-- Helper: log(s/c + 1) ≤ s/c
+private lemma log_div_add_one_le {s c : ℝ} (hs : 0 < s) (hc : 0 < c) :
+    Real.log (s / c + 1) ≤ s / c := by
+  have h : s / c + 1 = 1 + s / c := by ring
+  rw [h]
+  exact log_add_one_le (by linarith [div_pos hs hc])
+
+-- Helper: log 2 < 1 (since 2 < e)
+private lemma log_two_lt_one : Real.log 2 < 1 := by
+  have h : (2 : ℝ) < Real.exp 1 :=
+    lt_trans (by norm_num : (2 : ℝ) < 2.7182818283) Real.exp_one_gt_d9
+  calc Real.log 2 < Real.log (Real.exp 1) := Real.log_lt_log (by norm_num) h
+    _ = 1 := Real.log_exp 1
+
+-- Helper: 1 + x ≤ exp x
+private lemma one_add_le_exp (x : ℝ) : 1 + x ≤ Real.exp x := by linarith [Real.add_one_le_exp x]
+
+private lemma saddle_point_exponent_bound (c : ℝ) (hc : 0 < c) :
+    ∃ (S₀ : ℕ), ∀ s : ℕ, S₀ ≤ s →
+      let u := (s : ℝ) / c + 1
+      (s : ℝ) / c - Real.log u - (s : ℝ) * Real.log (Real.log u / c) ≤
+        -(1 / 2 : ℝ) * (s : ℝ) * Real.log (Real.log (s : ℝ)) := by
+  /-
+  Strategy: Pick S₀ = max 3 ⌈exp(exp(2K))⌉ where K = 1/c + |log c| + 2.
+  For s ≥ S₀:
+    1. log(log s) ≥ 2K, so (1/2)·log(log s) ≥ K ≥ 1/c + |log c| + 2
+    2. log s ≥ exp(2K) ≥ 2|log c| + 4, so log c ≤ (1/2)·log s
+    3. log u ≥ log(s/c) = log s - log c ≥ (1/2)·log s
+    4. log(log u) ≥ log(log s - log c) ≥ log((1/2)·log s) = log(1/2) + log(log s)
+    5. Main: s/c - log u ≤ s·(log(log u) - log c - (1/2)·log(log s))
+       since RHS/s ≥ log(1/2) + (1/2)·log(log s) - log c
+       ≥ -1 + K - |log c| - log c ≥ 1/c + 2 - 1 - 2|log c| (≥ 1/c for moderate c)
+       Actually simpler: RHS/s ≥ (1/2)·log(log s) - log 2 - log c
+       ≥ K - 1 - log c ≥ 1/c + |log c| + 1 - log c ≥ 1/c + 1 (if log c ≤ |log c|)
+       ≥ 1/c ≥ LHS/s (since log u ≥ 0).
+  -/
+  set K := 1 / c + |Real.log c| + 2 with hK_def
+  have hK_pos : 0 < K := by positivity
+  use max 3 (Nat.ceil (Real.exp (Real.exp (2 * K))))
+  intro s hs
+  have hs3 : 3 ≤ s := le_trans (le_max_left _ _) hs
+  have hs_ceil : Nat.ceil (Real.exp (Real.exp (2 * K))) ≤ s :=
+    le_trans (le_max_right _ _) hs
+  have hs_pos : (0 : ℝ) < s := by exact_mod_cast (show 0 < s by omega)
+  -- s ≥ exp(exp(2K))
+  have hs_real : Real.exp (Real.exp (2 * K)) ≤ (s : ℝ) :=
+    le_trans (Nat.le_ceil _) (by exact_mod_cast hs_ceil)
+  -- log s ≥ exp(2K)
+  have hlog_s_ge : Real.exp (2 * K) ≤ Real.log (s : ℝ) := by
+    have := Real.log_le_log (Real.exp_pos (Real.exp (2 * K))) hs_real
+    rwa [Real.log_exp] at this
+  -- log(log s) ≥ 2K
+  have hlog_s_pos : 0 < Real.log (s : ℝ) :=
+    lt_of_lt_of_le (Real.exp_pos _) hlog_s_ge
+  have hloglog_s_ge : 2 * K ≤ Real.log (Real.log (s : ℝ)) := by
+    have := Real.log_le_log (Real.exp_pos (2 * K)) hlog_s_ge
+    rwa [Real.log_exp] at this
+  -- (1/2)*log(log s) ≥ K
+  have hhalf_loglog : K ≤ (1 / 2) * Real.log (Real.log (s : ℝ)) := by linarith
+  -- Introduce the let binding and set up u
+  dsimp only
+  set u := (s : ℝ) / c + 1 with hu_def
+  have hu_gt1 : 1 < u := by rw [hu_def]; linarith [div_pos hs_pos hc]
+  have hlog_u_pos : 0 < Real.log u := Real.log_pos hu_gt1
+  -- log u ≤ s/c
+  have hlog_u_le : Real.log u ≤ (s : ℝ) / c := log_div_add_one_le hs_pos hc
+  -- log s ≥ 2|log c| + 4 (from exp(2K) ≥ 2K ≥ 2(|log c| + 2))
+  have hexp_ge_lin : 2 * K ≤ Real.exp (2 * K) := by
+    have := one_add_le_exp (2 * K); linarith
+  have hlog_s_large : 2 * |Real.log c| + 4 ≤ Real.log (s : ℝ) := by
+    have : 2 * |Real.log c| + 4 ≤ 2 * K := by
+      have hK := hK_def
+      have : 0 ≤ 1 / c := by positivity
+      linarith
+    linarith [hlog_s_ge, hexp_ge_lin]
+  -- log c ≤ (1/2)*log s
+  have hlog_c_half : Real.log c ≤ (1 / 2) * Real.log (s : ℝ) := by
+    have := le_abs_self (Real.log c); linarith
+  -- log u ≥ log s - log c (since u ≥ s/c)
+  have hlog_u_ge : Real.log (s : ℝ) - Real.log c ≤ Real.log u := by
+    rw [← Real.log_div (ne_of_gt hs_pos) (ne_of_gt hc)]
+    exact Real.log_le_log (div_pos hs_pos hc) (by show _ ≤ (s : ℝ) / c + 1; linarith)
+  -- log s - log c ≥ (1/2)*log s
+  have hlog_diff_half : (1 / 2) * Real.log (s : ℝ) ≤ Real.log (s : ℝ) - Real.log c := by
+    linarith
+  -- (1/2)*log s > 0
+  have hlog_s_pos : 0 < Real.log (s : ℝ) := by linarith [hlog_s_large, abs_nonneg (Real.log c)]
+  have hhalf_log_s_pos : 0 < (1 / 2) * Real.log (s : ℝ) := by linarith
+  -- log s - log c > 0
+  have hlog_diff_pos : 0 < Real.log (s : ℝ) - Real.log c := by linarith
+  -- log(log u) ≥ log((1/2)*log s) = log(1/2) + log(log s)
+  have hlog_log_u_ge : Real.log (1 / 2) + Real.log (Real.log (s : ℝ)) ≤
+      Real.log (Real.log u) := by
+    calc Real.log (1 / 2) + Real.log (Real.log (s : ℝ))
+        = Real.log ((1 / 2) * Real.log (s : ℝ)) := by
+          rw [Real.log_mul (by norm_num) (ne_of_gt hlog_s_pos)]
+      _ ≤ Real.log (Real.log (s : ℝ) - Real.log c) :=
+          Real.log_le_log hhalf_log_s_pos hlog_diff_half
+      _ ≤ Real.log (Real.log u) := Real.log_le_log hlog_diff_pos hlog_u_ge
+  -- Rewrite log(log u / c) = log(log u) - log c
+  have hlog_quot : Real.log (Real.log u / c) = Real.log (Real.log u) - Real.log c := by
+    rw [Real.log_div (ne_of_gt hlog_u_pos) (ne_of_gt hc)]
+  rw [hlog_quot]
+  -- Goal: s/c - log u - s*(log(log u) - log c) ≤ -(1/2)*s*log(log s)
+  -- Rearrange: s/c - log u ≤ s*(log(log u) - log c - (1/2)*log(log s))
+  -- Since log u ≥ 0, LHS ≤ s/c.
+  -- RHS ≥ s*(log(1/2) + log(log s) - log c - (1/2)*log(log s))
+  --      = s*((1/2)*log(log s) + log(1/2) - log c)
+  -- Note log(1/2) = -log 2 > -1, so
+  -- RHS/s ≥ (1/2)*log(log s) - 1 - log c ≥ K - 1 - log c
+  --       = 1/c + |log c| + 1 - log c ≥ 1/c + 1 (since |log c| ≥ log c)
+  -- So RHS ≥ s*(1/c + 1) > s/c ≥ LHS. Done!
+  -- Formalize the final chain:
+  have hlog_half : Real.log (1 / 2 : ℝ) = -Real.log 2 := by
+    rw [one_div, Real.log_inv]
+  have hlog2 : Real.log 2 < 1 := log_two_lt_one
+  -- Main bound: log(log u) - log c - (1/2)*log(log s) ≥ 1/c
+  -- Proof: log(log u) ≥ log(1/2) + log(log s) = -log 2 + log(log s)
+  --   so log(log u) - log c - (1/2)*log(log s)
+  --      ≥ -log 2 + log(log s) - log c - (1/2)*log(log s)
+  --      = (1/2)*log(log s) - log 2 - log c
+  --      ≥ K - log 2 - log c (since (1/2)*log(log s) ≥ K)
+  --      = 1/c + |log c| + 2 - log 2 - log c
+  --      ≥ 1/c + 2 - log 2 (since |log c| ≥ log c)
+  --      > 1/c + 1 > 1/c
+  have hkey : 1 / c ≤ Real.log (Real.log u) - Real.log c -
+      (1 / 2) * Real.log (Real.log (s : ℝ)) := by
+    have h1 : -Real.log 2 + Real.log (Real.log (s : ℝ)) ≤ Real.log (Real.log u) := by
+      rw [← hlog_half]; exact hlog_log_u_ge
+    have h2 : Real.log c ≤ |Real.log c| := le_abs_self _
+    -- Combine: log(log u) - log c - (1/2)*log(log s)
+    -- ≥ (-log 2 + log(log s)) - log c - (1/2)*log(log s)
+    -- = (1/2)*log(log s) - log 2 - log c
+    -- ≥ K - log 2 - log c = 1/c + |log c| + 2 - log 2 - log c ≥ 1/c + 1
+    nlinarith
+  -- Now: s/c - log u ≤ s/c (since log u ≥ 0), and
+  -- s*(log(log u) - log c - (1/2)*log(log s)) ≥ s*(1/c) = s/c
+  have h1 : (s : ℝ) / c - Real.log u ≤ (s : ℝ) / c := by linarith [hlog_u_pos.le]
+  have h2 : (s : ℝ) * (1 / c) ≤ (s : ℝ) * (Real.log (Real.log u) - Real.log c -
+      1 / 2 * Real.log (Real.log (s : ℝ))) :=
+    mul_le_mul_of_nonneg_left hkey hs_pos.le
+  have h3 : (s : ℝ) * (1 / c) = (s : ℝ) / c := by ring
+  linarith
+
+/-- **Saddle-point optimization.**
+    Choosing ρ = (1/c) · log(s/c + 1) in the Cauchy bound and simplifying:
+    - e^{cρ} = s/c + 1
+    - F_c(ρ) = exp(s/c - log(s/c + 1))
+    - ρ^s = ((log(s/c+1))/c)^s
+    For s large enough (s ≥ S₀(c)), the ratio F_c(ρ)/ρ^s ≤ exp(-γ·s·log(log s)). -/
+private lemma saddle_point_bound (c : ℝ) (hc : 0 < c) :
+    ∃ (γ : ℝ) (S₀ : ℕ), 0 < γ ∧
+      ∀ s : ℕ, S₀ ≤ s →
+        let ρ := Real.log ((s : ℝ) / c + 1) / c
+        Real.exp (Real.exp (c * ρ) - 1 - c * ρ) / ρ ^ s ≤
+          Real.exp (-γ * ↑s * Real.log (Real.log ↑s)) := by
+  obtain ⟨S₀, hexponent⟩ := saddle_point_exponent_bound c hc
+  refine ⟨1 / 2, max S₀ 3, by norm_num, fun s hs => ?_⟩
+  have hs_ge_S₀ : S₀ ≤ s := le_trans (le_max_left _ _) hs
+  have hs_ge_3 : 3 ≤ s := le_trans (le_max_right _ _) hs
+  have hs_pos : (0 : ℝ) < s := by exact_mod_cast (show 0 < s by omega)
+  -- The goal has `let ρ := ...`; introduce it via `change`
+  change Real.exp (Real.exp (c * (Real.log (↑s / c + 1) / c)) - 1 -
+    c * (Real.log (↑s / c + 1) / c)) / (Real.log (↑s / c + 1) / c) ^ s ≤
+    Real.exp (-(1 / 2) * ↑s * Real.log (Real.log ↑s))
+  set u := (s : ℝ) / c + 1
+  set ρ := Real.log u / c
+  have hu_gt_1 : 1 < u := by change 1 < ↑s / c + 1; linarith [div_pos hs_pos hc]
+  have hlog_u_pos : 0 < Real.log u := Real.log_pos hu_gt_1
+  have hρ_pos : 0 < ρ := div_pos hlog_u_pos hc
+  have hρ_pow_pos : (0 : ℝ) < ρ ^ s := pow_pos hρ_pos s
+  -- Key: c * ρ = log u, so exp(c * ρ) = u = s/c + 1
+  have hc_ne : c ≠ 0 := ne_of_gt hc
+  have hcρ : c * ρ = Real.log u := by
+    change c * (Real.log u / c) = Real.log u
+    rw [mul_div_cancel₀ _ hc_ne]
+  have hexp_cρ : Real.exp (c * ρ) = u := by rw [hcρ, Real.exp_log (by linarith)]
+  -- Numerator exponent: exp(c*ρ) - 1 - c*ρ = s/c - log(u)
+  have hu_eq : u = (s : ℝ) / c + 1 := rfl
+  have hnum_exp : Real.exp (c * ρ) - 1 - c * ρ = (s : ℝ) / c - Real.log u := by
+    rw [hexp_cρ, hcρ, hu_eq]; ring
+  -- Denominator: ρ^s = exp(s * log ρ) = exp(s * log(log(u)/c))
+  have hρ_pow : ρ ^ s = Real.exp ((s : ℝ) * Real.log ρ) := by
+    rw [← Real.rpow_natCast ρ s, Real.rpow_def_of_pos hρ_pos, mul_comm]
+  have hlog_ρ : Real.log ρ = Real.log (Real.log u / c) := by rfl
+  -- F_c(ρ) / ρ^s = exp(s/c - log(u) - s*log(log(u)/c))
+  rw [hnum_exp, hρ_pow, ← Real.exp_sub]
+  -- Apply monotonicity of exp
+  apply Real.exp_le_exp_of_le
+  -- Goal: s/c - log(u) - s*log(log(u)/c) ≤ -(1/2)*s*log(log s)
+  rw [hlog_ρ]
+  exact hexponent s hs_ge_S₀
+
+/-- **Coefficient bound** (corrected): A_s^{(c)} ≤ exp(-γ_c · s · log(log s)) for large s.
+
+    The PDF claims exp(-γ · s · log s), but the saddle-point analysis with
+    ρ = (1/c) · log(s/c + 1) ≈ (log s)/c actually gives:
+      A_s ≤ exp(s/c) / ((log s)/c)^s = exp(s/c - s·log(log s) + s·log c)
+    which is exp(-Θ(s · log(log s))), not exp(-Θ(s · log s)). -/
+theorem A_coeff_bound (c : ℝ) (hc : 0 < c) :
+    ∃ (γ : ℝ) (S₀ : ℕ), 0 < γ ∧
+      ∀ s : ℕ, S₀ ≤ s →
+        A_coeff c s ≤ Real.exp (-γ * s * Real.log (Real.log s)) := by
+  -- Get the saddle-point bound
+  obtain ⟨γ, S₀', hγ, hsaddle⟩ := saddle_point_bound c hc
+  -- Use S₀ = max S₀' 3 to ensure s ≥ 3 (needed for log(log s) > 0)
+  refine ⟨γ, max S₀' 3, hγ, fun s hs => ?_⟩
+  have hs_ge_S₀' : S₀' ≤ s := le_trans (le_max_left _ _) hs
+  have hs_ge_3 : 3 ≤ s := le_trans (le_max_right _ _) hs
+  -- The saddle point ρ
+  set ρ := Real.log ((s : ℝ) / c + 1) / c
+  -- We need ρ > 0 for the Cauchy bound
+  have hs_pos : (0 : ℝ) < s := by exact_mod_cast (show 0 < s by omega)
+  have hρ_pos : 0 < ρ := by
+    apply div_pos _ hc
+    apply Real.log_pos
+    linarith [div_pos hs_pos hc]
+  -- From Cauchy bound: A_s * ρ^s ≤ F_c(ρ)
+  have hcauchy := A_coeff_cauchy_bound c hc s ρ hρ_pos
+  -- From saddle point: F_c(ρ) / ρ^s ≤ exp(-γ·s·log(log s))
+  have hsaddle_s := hsaddle s hs_ge_S₀'
+  -- Combine: A_s ≤ F_c(ρ) / ρ^s ≤ exp(-γ·s·log(log s))
+  have hρ_pow_pos : (0 : ℝ) < ρ ^ s := pow_pos hρ_pos s
+  have hle_div : A_coeff c s ≤ Real.exp (Real.exp (c * ρ) - 1 - c * ρ) / ρ ^ s :=
+    (le_div_iff₀ hρ_pow_pos).mpr (by linarith)
+  linarith [hsaddle_s]
+
+/-- The threshold r_t = min{s ∈ ℕ : s(s-1) ≥ t} ≈ √t. -/
+def r_threshold (t : ℝ) : ℕ :=
+  Nat.ceil ((1 + Real.sqrt (1 + 4 * t)) / 2)
+
+/-- r_t satisfies r_t(r_t - 1) ≥ t. -/
+theorem r_threshold_spec (t : ℝ) (ht : 0 ≤ t) :
+    let r := r_threshold t
+    (r : ℝ) * ((r : ℝ) - 1) ≥ t := by
+  simp only [r_threshold, ge_iff_le]
+  set s := (1 + Real.sqrt (1 + 4 * t)) / 2 with hs_def
+  -- Key: ⌈s⌉₊ ≥ s
+  have hle : s ≤ (Nat.ceil s : ℝ) := Nat.le_ceil s
+  -- s ≥ 1 (since sqrt(1+4t) ≥ 1 when t ≥ 0)
+  have hsqrt_pos : 0 ≤ 1 + 4 * t := by linarith
+  have hsqrt_ge_1 : 1 ≤ Real.sqrt (1 + 4 * t) := by
+    calc (1 : ℝ) = Real.sqrt 1 := Real.sqrt_one.symm
+      _ ≤ Real.sqrt (1 + 4 * t) := Real.sqrt_le_sqrt (by linarith)
+  have hs_ge_1 : 1 ≤ s := by
+    simp only [hs_def]
+    linarith
+  -- ⌈s⌉₊ ≥ 1
+  have hceil_ge_1 : 1 ≤ (Nat.ceil s : ℝ) := le_trans hs_ge_1 hle
+  -- Therefore ⌈s⌉₊ - 1 ≥ s - 1
+  have hceil_sub : s - 1 ≤ (Nat.ceil s : ℝ) - 1 := by linarith
+  -- s * (s - 1) = ((1+sqrt(1+4t))/2) * ((sqrt(1+4t)-1)/2) = ((1+4t)-1)/4 = t
+  have hs_prod : s * (s - 1) = t := by
+    simp only [hs_def]
+    have hsq := Real.sq_sqrt hsqrt_pos
+    -- (1+sqrt(1+4t))/2 * ((1+sqrt(1+4t))/2 - 1)
+    -- = (1+sqrt(1+4t))/2 * (sqrt(1+4t)-1)/2
+    -- = ((1+4t) - 1)/4 = t
+    nlinarith [hsq]
+  -- ⌈s⌉₊ * (⌈s⌉₊ - 1) ≥ s * (s - 1) = t
+  calc t = s * (s - 1) := hs_prod.symm
+    _ ≤ (Nat.ceil s : ℝ) * ((Nat.ceil s : ℝ) - 1) := by
+        apply mul_le_mul hle hceil_sub (by linarith) (by linarith)
+
+-- ============================================================
+-- Upper bound (Section 3.3)
+-- ============================================================
+
+/-- **Upper bound** (Theorem 1, Section 3.3, corrected):
+    P(T_n - μ_n ≥ kσ_n) ≤ a_c · exp(-b_c · √k · log(log k)).
+
+    The PDF claims exp(-b√k·log k), but the saddle-point bound on
+    A_s^{(c)} only gives exp(-γ·s·log(log s)), propagating to
+    exp(-b·√k·log(log k)) after summing the tail.
+
+    Proof outline:
+    1. Union bound: P(T_n ≥ t) ≤ ∑_{s ≥ r_t} A_s^{(c)}.
+    2. Coefficient bound: A_s^{(c)} ≤ exp(-γ_c · s · log(log s)).
+    3. Tail sum: ∑_{s ≥ r_t} A_s^{(c)} ≤ a_c · exp(-b_c · r_t · log(log r_t)).
+    4. Since r_t ≍ √t and t ≍ k, we get exp(-b_c · √k · log(log k)). -/
+theorem tail_upper_bound (c : ℝ) (hc : 0 < c) :
+    ∃ (a b : ℝ), 0 < a ∧ 0 < b ∧
+      ∀ (n : ℕ) (hn : 1 ≤ n) (k : ℝ) (hk : 2 ≤ k),
+        let r := lambdaNNReal c (le_of_lt hc) n
+        let P := poissonProduct r n
+        (P (tailEvent c n k)).toReal ≤
+          a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+  sorry
+
+-- ============================================================
+-- Main Theorem
+-- ============================================================
+
+/-- **Theorem 1** (Main Result, corrected from Seshadhri):
+    Fix c > 0. For T_n = ∑ Xᵢ(Xᵢ - 1) with Xᵢ iid ~ Poi(c/√n), there exist
+    constants a_c, b_c, A_c, B_c > 0 (depending only on c) such that for every
+    n ≥ 1 and k ≥ 2:
+
+      A_c · exp(-B_c · √k · (log k + log n)) ≤ P(T_n - μ_n ≥ kσ_n)
+                                               ≤ a_c · exp(-b_c · √k · log(log k)).
+
+    Note: The lower bound has an n-dependent factor (log k + log n) because the
+    tail transitions from one-big-jump regime (small n) to compound Poisson regime
+    (large n). The upper bound is uniform in n. -/
+theorem main_theorem (c : ℝ) (hc : 0 < c) :
+    ∃ (a b A B : ℝ), 0 < a ∧ 0 < b ∧ 0 < A ∧ 0 < B ∧
+      ∀ (n : ℕ) (hn : 1 ≤ n) (k : ℝ) (hk : 2 ≤ k),
+        let r := lambdaNNReal c (le_of_lt hc) n
+        let P := poissonProduct r n
+        let prob := (P (tailEvent c n k)).toReal
+        A * Real.exp (-B * Real.sqrt k * (Real.log k + Real.log n)) ≤ prob ∧
+        prob ≤ a * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+  obtain ⟨A, B, hA, hB, hLower⟩ := tail_lower_bound c hc
+  obtain ⟨a, b, ha, hb, hUpper⟩ := tail_upper_bound c hc
+  exact ⟨a, b, A, B, ha, hb, hA, hB, fun n hn k hk => ⟨hLower n hn k hk, hUpper n hn k hk⟩⟩
+
+end SeshProof
