@@ -38,11 +38,12 @@ Requires Lean 4.28.0 and Mathlib v4.28.0 (see `lean-toolchain` and `lakefile.tom
 
 4. **`tail_upper_bound`** (TailBound.lean) — Section 3.3 (CORRECTED). Statement: exp(-b·√k·log(log k)). Needs union bound P(T_n ≥ t) ≤ ∑ A_s + A_coeff_bound.
 
-### Remaining sorries (3)
+### Remaining sorries (4 leaf helpers)
 
-- **`A_coeff_cauchy_bound`**: A_s·ρ^s ≤ F_c(ρ). Needs connecting A_coeff to generating_function_identity power series.
-- **`saddle_point_exponent_bound`**: Pure analysis: s/c - log(s/c+1) - s·log(log(s/c+1)/c) ≤ -(1/2)·s·log(log s).
-- **`tail_upper_bound`**: Union bound + tail sum.
+- **`prob_level_set_le_A_coeff`**: P({∑ωᵢ=s}) ≤ A_s. Combinatorial: expand Poisson product probability as sum over configurations, bound C(n,m)·λ^s ≤ c^s. Use `PMF.toMeasure` + multinomial expansion.
+- **`union_bound_coeff`**: Combines `tailEvent_subset_union` + `prob_level_set_le_A_coeff` via `measure_iUnion_le` (countable subadditivity) + index shift. Needs measurability of level sets.
+- **`A_coeff_total_sum_bound`**: ∑ A_coeff(c,s+R) ≤ F_c(1). Use `tsum_fiberwise` or `Equiv.tsum_eq` to show ∑_s A_coeff(c,s) = F_c(1) by partitioning the unrestricted tsum by ∑f_i = s.
+- **`tail_sum_small_R_case`** (partial): Bounded-k case when R is small. Needs `A_coeff_total_sum_bound`.
 
 ## Conventions
 
