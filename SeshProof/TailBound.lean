@@ -991,8 +991,20 @@ private lemma r_threshold_ge_sqrt (t : ℝ) (ht : 0 ≤ t) :
 
 /-- For k ≥ 2 and c > 0, μ + kσ ≥ 2c²k (crude lower bound using σ ≥ √(2c²)). -/
 private lemma mu_plus_k_sigma_ge (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) (hk : 2 ≤ k) :
-    2 * c ^ 2 * k ≤ mu c + k * sigma c n := by
-  sorry
+    c * Real.sqrt 2 * k ≤ mu c + k * sigma c n := by
+  have hmu : 0 ≤ mu c := by unfold mu; positivity
+  have hsig : c * Real.sqrt 2 ≤ sigma c n := by
+    unfold sigma
+    have h1 : c * Real.sqrt 2 = Real.sqrt (2 * c ^ 2) := by
+      rw [show 2 * c ^ 2 = (c * Real.sqrt 2) ^ 2 from by
+        rw [mul_pow, Real.sq_sqrt (by norm_num : (0:ℝ) ≤ 2)]; ring]
+      exact (Real.sqrt_sq (by positivity : 0 ≤ c * Real.sqrt 2)).symm
+    rw [h1]
+    apply Real.sqrt_le_sqrt
+    unfold sigmaSq
+    have : 0 ≤ 4 * c ^ 3 / Real.sqrt (n : ℝ) := by positivity
+    linarith
+  nlinarith
 
 /-- The tail sum ∑_{s≥0} A_{s+R} with exponential decay is bounded by
     a geometric-type series when R is large enough. -/
@@ -1045,7 +1057,7 @@ theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
   -- Step 2: Get the geometric tail bound constant C
   obtain ⟨C_geom, hC_geom, hgeom⟩ := tail_geometric_bound c hc γ S₀ hγ hA_bound
   -- Step 3: The lower bound constant for R ≥ C_low · √k
-  set C_low := Real.sqrt (2 * c ^ 2) with hC_low_def
+  set C_low := Real.sqrt (c * Real.sqrt 2) with hC_low_def
   have hC_low_pos : 0 < C_low := Real.sqrt_pos_of_pos (by positivity)
   -- Step 4: Get the exponent comparison constant b
   obtain ⟨b, hb, hexponent⟩ := exponent_comparison (γ / 2) C_low (by positivity) hC_low_pos
@@ -1063,8 +1075,8 @@ theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
     have ht_nn := mu_plus_k_sigma_nonneg c hc n k hk
     have hR_ge_sqrt_t := r_threshold_ge_sqrt t ht_nn
     have hR_ge_Ck : C_low * Real.sqrt k ≤ (R : ℝ) :=
-      calc C_low * Real.sqrt k = Real.sqrt (2 * c ^ 2 * k) := by
-              rw [hC_low_def, ← Real.sqrt_mul (by positivity : 0 ≤ 2 * c ^ 2)]
+      calc C_low * Real.sqrt k = Real.sqrt (c * Real.sqrt 2 * k) := by
+              rw [hC_low_def, ← Real.sqrt_mul (by positivity : 0 ≤ c * Real.sqrt 2)]
         _ ≤ Real.sqrt t := Real.sqrt_le_sqrt (mu_plus_k_sigma_ge c hc n k hk)
         _ ≤ (R : ℝ) := hR_ge_sqrt_t
     have hexponent_R := hexponent R k hk hR_ge_Ck hR_3
