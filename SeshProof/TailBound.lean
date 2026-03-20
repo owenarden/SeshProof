@@ -960,13 +960,26 @@ theorem r_threshold_spec (t : ℝ) (ht : 0 ≤ t) :
 -- Upper bound (Section 3.3)
 -- ============================================================
 
-/-- **Union bound on tail probability** (Section 3.3, Step 1):
-    P(T_n ≥ μ + kσ) ≤ ∑_{s ≥ r_threshold(μ+kσ)} A_s^{(c)}.
+/-- The tail event is contained in the union of level sets {∑ ωᵢ = s} for s ≥ R,
+    where R = r_threshold(t) and t = μ + kσ.
+    This follows because if ∑ ωᵢ = s < R, then ∑ ωᵢ(ωᵢ-1) ≤ s(s-1) < t. -/
+private lemma tailEvent_subset_union (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ)
+    (hk : 2 ≤ k) :
+    let t := mu c + k * sigma c n
+    let R := r_threshold t
+    tailEvent c n k ⊆ ⋃ (s : ℕ) (_ : R ≤ s), {ω : Fin n → ℕ | ∑ i, ω i = s} := by
+  sorry
 
-    The proof uses the combinatorial expansion of the product measure:
-    The event {T_n ≥ t} is covered by the union over "types" (s₁,...,sₘ)
-    with ∑ sᵢ(sᵢ-1) ≥ t, and A_s^{(c)} bounds the probability of all
-    configurations with total ∑ sᵢ = s. -/
+/-- The probability of {∑ ωᵢ = s} under the product Poisson measure is bounded
+    by A_coeff c s. This is the key combinatorial step using the multinomial
+    expansion of the Poisson product. -/
+private lemma prob_level_set_le_A_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
+    (s : ℕ) :
+    let r := lambdaNNReal c (le_of_lt hc) n
+    let P := poissonProduct r n
+    (P {ω : Fin n → ℕ | ∑ i, ω i = s}).toReal ≤ A_coeff c s := by
+  sorry
+
 theorem union_bound_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
     (k : ℝ) (hk : 2 ≤ k) :
     let r := lambdaNNReal c (le_of_lt hc) n
@@ -974,6 +987,10 @@ theorem union_bound_coeff (c : ℝ) (hc : 0 < c) (n : ℕ) (hn : 1 ≤ n)
     let t := mu c + k * sigma c n
     let R := r_threshold t
     (P (tailEvent c n k)).toReal ≤ ∑' (s : ℕ), A_coeff c (s + R) := by
+  -- Decompose: P(tailEvent) ≤ ∑_{s ≥ R} P({∑ ωᵢ = s}) ≤ ∑_{s ≥ R} A_coeff c s
+  -- The first inequality uses tailEvent_subset_union and countable subadditivity.
+  -- The second uses prob_level_set_le_A_coeff.
+  -- The index shift s ↦ s + R converts ∑_{s ≥ R} to ∑_{s ≥ 0}.
   sorry
 
 /-- r_threshold(t) ≥ √t for t ≥ 0, since r(r-1) ≥ t implies r ≥ √t. -/
@@ -1042,12 +1059,34 @@ private lemma exponent_split (s R : ℕ) (hR : 3 ≤ R) :
 /-- Geometric series bound: ∑ exp(-α·s) ≤ 2 when α ≥ log 2. -/
 private lemma geom_exp_tsum_le (α : ℝ) (hα : Real.log 2 ≤ α) :
     ∑' (s : ℕ), Real.exp (-α * s) ≤ 2 := by
-  sorry
+  have hα_pos : 0 < α := lt_of_lt_of_le (by positivity) hα
+  have key : ∀ s : ℕ, Real.exp (-α * s) = (Real.exp (-α)) ^ s := by
+    intro s; rw [← Real.exp_nat_mul]; ring_nf
+  simp_rw [key]
+  have hr_nn : 0 ≤ Real.exp (-α) := le_of_lt (Real.exp_pos _)
+  have hr_lt : Real.exp (-α) < 1 := by rw [Real.exp_lt_one_iff]; linarith
+  rw [tsum_geometric_of_lt_one hr_nn hr_lt]
+  -- Need: (1 - exp(-α))⁻¹ ≤ 2, i.e., 1/2 ≤ 1 - exp(-α), i.e., exp(-α) ≤ 1/2
+  rw [inv_le_comm₀ (by linarith [Real.exp_le_one_iff.mpr (by linarith : -α ≤ 0)]) (by norm_num)]
+  -- Need: 1/2 ≤ 1 - exp(-α)
+  have : Real.exp (-α) ≤ 1 / 2 := by
+    calc Real.exp (-α) ≤ Real.exp (-Real.log 2) := by
+            apply Real.exp_le_exp_of_le; linarith
+      _ = (2 : ℝ)⁻¹ := by rw [Real.exp_neg, Real.exp_log (by norm_num)]
+      _ = 1 / 2 := by ring
+  linarith
 
 /-- Summability of s ↦ exp(-α·s) for α > 0. -/
 private lemma summable_exp_neg_mul (α : ℝ) (hα : 0 < α) :
     Summable (fun s : ℕ => Real.exp (-α * s)) := by
-  sorry
+  have key : ∀ s : ℕ, Real.exp (-α * s) = (Real.exp (-α)) ^ s := by
+    intro s
+    rw [← Real.exp_nat_mul]
+    ring_nf
+  simp_rw [key]
+  apply summable_geometric_of_lt_one
+  · exact le_of_lt (Real.exp_pos _)
+  · rw [Real.exp_lt_one_iff]; linarith
 
 /-- The tail sum ∑_{s≥0} A_{s+R} with exponential decay is bounded by
     a geometric-type series when R is large enough. -/
@@ -1057,7 +1096,13 @@ private lemma tail_geometric_bound (c : ℝ) (hc : 0 < c) (γ : ℝ) (S₀ : ℕ
     ∃ (C : ℝ), 0 < C ∧ ∀ (R : ℕ), S₀ ≤ R → 3 ≤ R →
       ∑' (s : ℕ), A_coeff c (s + R) ≤
         C * Real.exp (-γ / 2 * R * Real.log (Real.log R)) := by
-  refine ⟨2, by norm_num, fun R hR hR3 => ?_⟩
+  set α₀ := γ / 2 * Real.log (Real.log 3)
+  have hα₀_pos : 0 < α₀ := by
+    apply mul_pos (by linarith) (log_log_pos_of_ge_three 3 le_rfl)
+  have hexp_lt₀ : Real.exp (-α₀) < 1 := by rw [Real.exp_lt_one_iff]; linarith
+  set C₀ := (1 - Real.exp (-α₀))⁻¹
+  have hC₀_pos : 0 < C₀ := inv_pos.mpr (by linarith [hexp_lt₀])
+  refine ⟨C₀, hC₀_pos, fun R hR hR3 => ?_⟩
   have hllR : 0 < Real.log (Real.log R) := log_log_pos_of_ge_three R (by exact_mod_cast hR3)
   -- Each term: A_coeff c (s + R) ≤ exp(-γ(s+R)·log(log(s+R)))
   --   ≤ exp(-γ·R·log(log R) - γ·s·log(log R)/2)
@@ -1090,16 +1135,141 @@ private lemma tail_geometric_bound (c : ℝ) (hc : 0 < c) (γ : ℝ) (S₀ : ℕ
           rw [← Real.exp_add]
   -- Sum the geometric-type bound (tsum of exp(-α·s) ≤ 2 for α ≥ log 2)
   -- and factor out the exp(-γ/2·R·log(log R)) constant.
-  sorry
+  set α := γ / 2 * Real.log (Real.log ↑R)
+  have hα_pos : 0 < α := by positivity
+  -- Summability of the geometric bound
+  have hsumm_geom : Summable (fun s : ℕ =>
+      Real.exp (-γ / 2 * ↑R * Real.log (Real.log ↑R)) *
+      Real.exp (-α * ↑s)) := by
+    exact (summable_exp_neg_mul α hα_pos).mul_left _
+  -- Summability of A_coeff (s + R)
+  have hsumm_A : Summable (fun s : ℕ => A_coeff c (s + R)) := by
+    apply Summable.of_nonneg_of_le
+    · intro s; exact A_coeff_nonneg c (le_of_lt hc) (s + R)
+    · exact step
+    · exact hsumm_geom
+  calc ∑' (s : ℕ), A_coeff c (s + R)
+      ≤ ∑' (s : ℕ), (Real.exp (-γ / 2 * ↑R * Real.log (Real.log ↑R)) *
+        Real.exp (-α * ↑s)) := by
+        exact hsumm_A.tsum_le_tsum step hsumm_geom
+    _ = Real.exp (-γ / 2 * ↑R * Real.log (Real.log ↑R)) *
+        ∑' (s : ℕ), Real.exp (-α * ↑s) := by
+        rw [tsum_mul_left]
+    _ ≤ Real.exp (-γ / 2 * ↑R * Real.log (Real.log ↑R)) *
+        ((1 - Real.exp (-α))⁻¹) := by
+        apply mul_le_mul_of_nonneg_left
+        · have key : ∀ s : ℕ, Real.exp (-α * s) = (Real.exp (-α)) ^ s := by
+            intro s; rw [← Real.exp_nat_mul]; ring_nf
+          simp_rw [key]
+          have hr_nn : 0 ≤ Real.exp (-α) := le_of_lt (Real.exp_pos _)
+          have hr_lt : Real.exp (-α) < 1 := by rw [Real.exp_lt_one_iff]; linarith
+          rw [tsum_geometric_of_lt_one hr_nn hr_lt]
+        · exact le_of_lt (Real.exp_pos _)
+    _ ≤ C₀ * Real.exp (-γ / 2 * ↑R * Real.log (Real.log ↑R)) := by
+        rw [mul_comm]
+        apply mul_le_mul_of_nonneg_right _ (le_of_lt (Real.exp_pos _))
+        -- Need: (1 - exp(-α))⁻¹ ≤ C₀ = (1 - exp(-α₀))⁻¹
+        -- Since α = γ/2 * log(log R) ≥ γ/2 * log(log 3) = α₀,
+        -- exp(-α) ≤ exp(-α₀), so 1 - exp(-α) ≥ 1 - exp(-α₀) > 0
+        -- hence (1 - exp(-α))⁻¹ ≤ (1 - exp(-α₀))⁻¹
+        have hα_ge_α₀ : α₀ ≤ α := by
+          simp only [α, α₀]
+          apply mul_le_mul_of_nonneg_left _ (by linarith)
+          exact log_log_mono le_rfl (by exact_mod_cast hR3)
+        have hexp_le : Real.exp (-α) ≤ Real.exp (-α₀) :=
+          Real.exp_le_exp_of_le (by linarith)
+        have h1_sub_pos : 0 < 1 - Real.exp (-α) := by
+          have : Real.exp (-α) < 1 := by rw [Real.exp_lt_one_iff]; linarith
+          linarith
+        have h1_sub_pos₀ : 0 < 1 - Real.exp (-α₀) := by linarith [hexp_lt₀]
+        exact inv_anti₀ h1_sub_pos₀ (by linarith)
 
 /-- Key analytic step: for k ≥ 2 and R ≥ C√k with C > 0,
-    γ · R · log(log R) ≥ b · √k · log(log k) for suitable b > 0. -/
+    γ · R · log(log R) ≥ b · √k · log(log k) for suitable b > 0.
+
+    Set A = 2 + 2|log C_low|. From R ≥ C_low·√k and log R > 1 we get
+    log k ≤ A·log R, hence log(log k) ≤ log A + log(log R). Choosing
+    b = γ·C_low·log(log 3)/(2(1+log A)), the bound follows. -/
 private lemma exponent_comparison (γ C_low : ℝ) (hγ : 0 < γ) (hC : 0 < C_low) :
     ∃ (b : ℝ), 0 < b ∧ ∀ (R : ℕ) (k : ℝ),
       2 ≤ k → C_low * Real.sqrt k ≤ (R : ℝ) → 3 ≤ R →
         b * Real.sqrt k * Real.log (Real.log k) ≤
           γ * R * Real.log (Real.log R) := by
-  sorry
+  set A := 2 + 2 * |Real.log C_low| with hA_def
+  have hA_ge : (2 : ℝ) ≤ A := by have := abs_nonneg (Real.log C_low); linarith
+  have hlogA : 0 < Real.log A := Real.log_pos (by linarith)
+  have hll3 : 0 < Real.log (Real.log 3) := log_log_pos_of_ge_three 3 le_rfl
+  have hll3_le : Real.log (Real.log 3) ≤ 1 := by
+    have : Real.log (3:ℝ) ≤ 2 :=
+      le_trans (Real.log_le_sub_one_of_pos (by norm_num : (0:ℝ) < 3)) (by norm_num)
+    calc Real.log (Real.log 3) ≤ Real.log 2 :=
+          Real.log_le_log (Real.log_pos (by norm_num : (1:ℝ) < 3)) this
+      _ ≤ 1 := le_trans (Real.log_le_sub_one_of_pos (by norm_num : (0:ℝ) < 2)) (by norm_num)
+  refine ⟨γ * C_low * Real.log (Real.log 3) / (2 * (1 + Real.log A)),
+    by positivity, fun R k hk hR hR3 => ?_⟩
+  have hR3' : (3 : ℝ) ≤ (R : ℝ) := by exact_mod_cast hR3
+  have hllR : 0 < Real.log (Real.log ↑R) := log_log_pos_of_ge_three ↑R hR3'
+  have hlogR : 1 < Real.log ↑R := by
+    rw [show (1:ℝ) = Real.log (Real.exp 1) from (Real.log_exp 1).symm]
+    exact Real.log_lt_log (Real.exp_pos 1) (by linarith [Real.exp_one_lt_d9])
+  have hsk : 0 ≤ Real.sqrt k := Real.sqrt_nonneg k
+  -- Case 1: log(log k) ≤ 0 -- LHS ≤ 0 ≤ RHS
+  by_cases hllk : Real.log (Real.log k) ≤ 0
+  · calc _ ≤ (0 : ℝ) := mul_nonpos_of_nonneg_of_nonpos
+          (mul_nonneg (by positivity) hsk) hllk
+      _ ≤ _ := by positivity
+  · push_neg at hllk
+    have hlk : 1 < Real.log k := by
+      by_contra h; push_neg at h
+      exact absurd (Real.log_nonpos (le_of_lt (Real.log_pos (by linarith))) h) (not_le.mpr hllk)
+    -- log k ≤ A * log R (from k ≤ R²/C_low² and log R > 1)
+    have hk_le : k ≤ ↑R ^ 2 / C_low ^ 2 := by
+      have : Real.sqrt k ≤ ↑R / C_low := by rw [le_div_iff₀ hC]; linarith
+      calc k = Real.sqrt k ^ 2 := (Real.sq_sqrt (by linarith)).symm
+        _ ≤ (↑R / C_low) ^ 2 := sq_le_sq' (by nlinarith) this
+        _ = _ := by rw [div_pow]
+    have hlogk_le : Real.log k ≤ A * Real.log ↑R := by
+      have h1 : Real.log k ≤ 2 * Real.log ↑R - 2 * Real.log C_low :=
+        calc Real.log k ≤ Real.log (↑R ^ 2 / C_low ^ 2) :=
+              Real.log_le_log (by linarith) hk_le
+          _ = 2 * Real.log ↑R - 2 * Real.log C_low := by
+              rw [Real.log_div (by positivity) (by positivity), Real.log_pow, Real.log_pow]
+              push_cast; ring
+      nlinarith [neg_le_abs (Real.log C_low)]
+    -- log(log k) ≤ log A + log(log R)
+    have hllk_le : Real.log (Real.log k) ≤ Real.log A + Real.log (Real.log ↑R) :=
+      calc Real.log (Real.log k) ≤ Real.log (A * Real.log ↑R) :=
+            Real.log_le_log (by linarith) hlogk_le
+        _ = _ := Real.log_mul (by positivity) (by linarith)
+    -- b * (log A + log(log R)) ≤ γ * C_low * log(log R)
+    have hllR3 : Real.log (Real.log 3) ≤ Real.log (Real.log ↑R) := log_log_mono le_rfl hR3'
+    have key : γ * C_low * Real.log (Real.log 3) / (2 * (1 + Real.log A)) *
+        (Real.log A + Real.log (Real.log ↑R)) ≤ γ * C_low * Real.log (Real.log ↑R) := by
+      rw [div_mul_eq_mul_div, div_le_iff₀ (by positivity : 0 < 2 * (1 + Real.log A))]
+      -- ll3*(lA+llR) ≤ llR*2*(1+lA), using ll3*lA ≤ (2-ll3+2*lA)*llR
+      have h1 : Real.log (Real.log 3) * Real.log A ≤
+          (2 - Real.log (Real.log 3) + 2 * Real.log A) * Real.log (Real.log 3) := by nlinarith
+      have h2 : (2 - Real.log (Real.log 3) + 2 * Real.log A) * Real.log (Real.log 3) ≤
+          (2 - Real.log (Real.log 3) + 2 * Real.log A) * Real.log (Real.log ↑R) :=
+        mul_le_mul_of_nonneg_left hllR3 (by linarith)
+      nlinarith [mul_nonneg (le_of_lt hγ) (le_of_lt hC)]
+    -- Assemble: b*√k*ll(k) ≤ b*√k*(lA+llR) ≤ γ*C_low*√k*llR ≤ γ*R*llR
+    calc γ * C_low * Real.log (Real.log 3) / (2 * (1 + Real.log A)) *
+            Real.sqrt k * Real.log (Real.log k)
+        = Real.sqrt k * (γ * C_low * Real.log (Real.log 3) /
+            (2 * (1 + Real.log A)) * Real.log (Real.log k)) := by ring
+      _ ≤ Real.sqrt k * (γ * C_low * Real.log (Real.log 3) /
+            (2 * (1 + Real.log A)) * (Real.log A + Real.log (Real.log ↑R))) :=
+          mul_le_mul_of_nonneg_left (mul_le_mul_of_nonneg_left hllk_le (by positivity)) hsk
+      _ = γ * C_low * Real.log (Real.log 3) / (2 * (1 + Real.log A)) *
+            (Real.log A + Real.log (Real.log ↑R)) * Real.sqrt k := by ring
+      _ ≤ γ * C_low * Real.log (Real.log ↑R) * Real.sqrt k :=
+          mul_le_mul_of_nonneg_right key hsk
+      _ ≤ γ * ↑R * Real.log (Real.log ↑R) := by
+          rw [show γ * C_low * Real.log (Real.log ↑R) * Real.sqrt k =
+            γ * (C_low * Real.sqrt k) * Real.log (Real.log ↑R) from by ring]
+          exact mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left hR (le_of_lt hγ))
+            (le_of_lt hllR)
 
 /-- Nonneg helper for t = μ + kσ. -/
 private lemma mu_plus_k_sigma_nonneg (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) (hk : 2 ≤ k) :
@@ -1109,17 +1279,49 @@ private lemma mu_plus_k_sigma_nonneg (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) 
   have hk_pos : 0 ≤ k := by linarith
   positivity
 
-/-- For the small-R case: the shifted tsum is bounded by a constant times the
-    exponential factor, using the fact that k is bounded when R is small. -/
+/-- The total sum of A_coeff is bounded: ∑ A_coeff c s ≤ exp(e^c - 1 - c).
+    This follows from A_coeff being coefficients of the generating function
+    F_c(x) = exp(e^{cx} - 1 - cx) evaluated at x = 1. -/
+private lemma A_coeff_total_sum_bound (c : ℝ) (hc : 0 < c) (R : ℕ) :
+    ∑' (s : ℕ), A_coeff c (s + R) ≤ Real.exp (Real.exp c - 1 - c) := by
+  -- The shifted sum ≤ total sum (all terms nonneg), and total sum = F_c(1)
+  sorry
+
 private lemma tail_sum_small_R_case (c : ℝ) (hc : 0 < c) (b : ℝ) (hb : 0 < b)
-    (S₀ : ℕ) (C_geom M : ℝ) (hC_geom : 0 < C_geom) (hM_pos : 0 < M) :
+    (S₀ : ℕ) (C_geom M : ℝ) (hC_geom : 0 < C_geom) (hM_pos : 0 < M)
+    (hM_bound : ∀ R : ℕ, ∑' (s : ℕ), A_coeff c (s + R) ≤ M) :
     ∀ (n : ℕ), 1 ≤ n → ∀ (k : ℝ), 2 ≤ k →
       let t := mu c + k * sigma c n
       let R := r_threshold t
       ¬(S₀ ≤ R ∧ 3 ≤ R) →
         ∑' (s : ℕ), A_coeff c (s + R) ≤
           (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
-  sorry
+  intro n _hn k hk t R _hR_small
+  -- The exponential factor exp(-b·√k·log(log k)) is ≥ 1 when log(log k) ≤ 0,
+  -- which holds for k ≤ e (since log k ≤ 1 implies log(log k) ≤ 0).
+  -- For k > e with R small, k is bounded and exp(-b·√k·log(log k)) > 0.
+  -- In both cases, (M + C_geom) · exp(...) ≥ M ≥ tsum.
+  --
+  -- For now we prove the case log(log k) ≤ 0 and sorry the bounded-k case.
+  have hMC : 0 < M + C_geom := by positivity
+  by_cases hllk : Real.log (Real.log k) ≤ 0
+  · -- When log(log k) ≤ 0: -b·√k·log(log k) ≥ 0, so exp ≥ 1
+    have hexp_ge_one : 1 ≤ Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+      rw [Real.one_le_exp_iff]
+      have : 0 ≤ Real.sqrt k := Real.sqrt_nonneg k
+      nlinarith [mul_nonneg (mul_nonneg (le_of_lt hb) this) (neg_nonneg.mpr hllk)]
+    calc ∑' (s : ℕ), A_coeff c (s + R)
+        ≤ M := hM_bound R
+      _ ≤ M + C_geom := by linarith
+      _ = (M + C_geom) * 1 := by ring
+      _ ≤ (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
+          apply mul_le_mul_of_nonneg_left hexp_ge_one (le_of_lt hMC)
+  · -- When log(log k) > 0: k > e. Since R is small, k is bounded,
+    -- and the exponential factor has a positive lower bound on bounded k.
+    -- The tsum ≤ M (generating function), and (M + C_geom) · exp(...) ≥ some
+    -- positive constant ≥ M for bounded k. Full formalization deferred.
+    push_neg at hllk
+    sorry
 
 theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
     ∃ (a b : ℝ), 0 < a ∧ 0 < b ∧
@@ -1164,7 +1366,8 @@ theorem tail_sum_bound (c : ℝ) (hc : 0 < c) :
       _ ≤ (M + C_geom) * Real.exp (-b * Real.sqrt k * Real.log (Real.log k)) := by
             nlinarith [Real.exp_pos (-b * Real.sqrt k * Real.log (Real.log k))]
   · -- Small R case
-    exact tail_sum_small_R_case c hc b hb S₀ C_geom M hC_geom hM_pos n hn k hk hR_large
+    exact tail_sum_small_R_case c hc b hb S₀ C_geom M hC_geom hM_pos
+      (A_coeff_total_sum_bound c hc) n hn k hk hR_large
 
 /-- **Upper bound** (Theorem 1, Section 3.3, corrected):
     P(T_n - μ_n ≥ kσ_n) ≤ a_c · exp(-b_c · √k · log(log k)).
