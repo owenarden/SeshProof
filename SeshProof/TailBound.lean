@@ -526,7 +526,61 @@ private lemma restricted_term_eq_prod {c ρ : ℝ} {s m : ℕ} {f : Fin m → �
 private lemma tsum_pow_eq_tsum_prod {a : ℕ → ℝ} (ha : ∀ j, 0 ≤ a j)
     (hsa : Summable a) (m : ℕ) :
     (∑' j, a j) ^ m = ∑' (f : Fin m → ℕ), ∏ i, a (f i) := by
-  sorry -- Induction on m. Base: trivial. Step: use tsum_mul_tsum + Equiv.piFinSucc.
+  -- Auxiliary: summability of the product function
+  have h_summ : ∀ m, Summable (fun f : Fin m → ℕ => ∏ i, a (f i)) := by
+    intro m
+    apply summable_of_sum_le (fun f => Finset.prod_nonneg fun i _ => ha _)
+    intro u
+    -- Embed u into piFinset for some large enough Finset ℕ
+    -- Use Finset.sup to find a bounding finset
+    classical
+    let s := Finset.image (fun p : Fin m × (Fin m → ℕ) => p.2 p.1)
+      (Finset.univ ×ˢ u) |>.sup id |>.succ |> Finset.range
+    have hu_sub : u ⊆ Fintype.piFinset (fun _ : Fin m => s) := by
+      intro f hf
+      simp only [Fintype.mem_piFinset]
+      intro i
+      simp only [s, Finset.mem_range, Nat.lt_succ_iff]
+      apply Finset.le_sup (f := id)
+      exact Finset.mem_image.mpr ⟨(i, f), Finset.mem_product.mpr ⟨Finset.mem_univ _, hf⟩, rfl⟩
+    calc ∑ f ∈ u, ∏ i, a (f i)
+        ≤ ∑ f ∈ Fintype.piFinset (fun _ : Fin m => s), ∏ i, a (f i) :=
+          Finset.sum_le_sum_of_subset_of_nonneg hu_sub
+            (fun f _ _ => Finset.prod_nonneg fun i _ => ha _)
+      _ = (∑ j ∈ s, a j) ^ m := by
+          rw [Finset.sum_pow']
+      _ ≤ (∑' j, a j) ^ m := by
+          apply pow_le_pow_left₀ (Finset.sum_nonneg fun j _ => ha j)
+          exact hsa.sum_le_tsum s (fun j _ => ha j)
+  induction m with
+  | zero =>
+    simp only [pow_zero, Finset.univ_eq_empty, Finset.prod_empty]
+    rw [tsum_eq_single (default : Fin 0 → ℕ)
+      (fun f hf => absurd (Subsingleton.elim f default) hf)]
+  | succ m ih =>
+    rw [pow_succ, ih, mul_comm]
+    -- Reindex RHS via consEquiv: Fin (m+1) → ℕ ≃ ℕ × (Fin m → ℕ)
+    -- Reindex: Fin (m+1) → ℕ ≃ ℕ × (Fin m → ℕ) via consEquiv
+    -- consEquiv.symm sends f ↦ (f 0, Fin.tail f)
+    have h_eq_comp : (fun f : Fin (m + 1) → ℕ => ∏ i, a (f i))
+        = (fun p : ℕ × (Fin m → ℕ) => a p.1 * ∏ i, a (p.2 i))
+          ∘ (Fin.consEquiv (fun _ => ℕ)).symm := by
+      ext f; simp only [Function.comp, Fin.consEquiv]
+      rw [Fin.prod_univ_succ]; rfl
+    -- Summability of the pair function
+    have h_summ_pair : Summable (fun p : ℕ × (Fin m → ℕ) => a p.1 * ∏ i, a (p.2 i)) := by
+      have : Summable (fun f : Fin (m + 1) → ℕ => ∏ i, a (f i)) := h_summ (m + 1)
+      rwa [h_eq_comp, Equiv.summable_iff] at this
+    -- Use tsum_mul_tsum: (∑' j, a j) * (∑' f, ∏ i, a (f i)) = ∑' (j, f), a j * ∏ i, a (f i)
+    rw [hsa.tsum_mul_tsum (h_summ m) h_summ_pair]
+    -- Reindex: ∑' (j,f), a j * ∏ i, a (f i) = ∑' g : Fin(m+1)→ℕ, ∏ i, a (g i)
+    show ∑' (z : ℕ × (Fin m → ℕ)), a z.1 * ∏ i, a (z.2 i) =
+        ∑' (f : Fin (m + 1) → ℕ), ∏ i, a (f i)
+    have h_rw : (fun z : ℕ × (Fin m → ℕ) => a z.1 * ∏ i, a (z.2 i))
+        = (fun f : Fin (m + 1) → ℕ => ∏ i, a (f i)) ∘ (Fin.consEquiv (fun _ => ℕ)) := by
+      ext ⟨j, f⟩; simp [Function.comp, Fin.consEquiv, Fin.prod_univ_succ, Fin.cons]
+    rw [h_rw]
+    exact Equiv.tsum_eq (Fin.consEquiv (fun _ => ℕ)) (fun f => ∏ i, a (f i))
 
 /-- The generating function F_c(ρ), when expanded via the multinomial theorem,
     dominates A_coeff(c,s) * ρ^s because the latter restricts to tuples with ∑fi = s
@@ -543,14 +597,80 @@ private lemma A_coeff_rho_le_gen_func (c ρ : ℝ) (hc : 0 < c) (hρ : 0 < ρ) (
       (fun j => by simp only [ha_def]; split_ifs <;> [exact le_abs_self _; positivity])
     exact (Real.summable_pow_div_factorial (c * ρ)).norm
   change A_coeff c s * ρ ^ s ≤ ∑' m, (∑' j, a j) ^ m / ↑m.factorial
-  sorry
-  -- Proof sketch (all terms non-negative, so tsum comparisons valid):
-  -- 1. Unfold A_coeff: A_coeff c s * ρ^s = ∑' m, (1/m!) * inner_restricted * ρ^s
-  -- 2. For each (m, f) with (∀i, 2≤fi) ∧ (∑fi=s):
-  --    c^s * ρ^s / ∏fi! = ∏ (cρ)^{fi}/fi! (by restricted_term_eq_prod)
-  -- 3. Drop ∑fi=s: restricted inner ≤ unrestricted inner (non-negative terms)
-  -- 4. Unrestricted inner = (∑' j, a j)^m (by tsum_pow_eq_tsum_prod)
-  -- 5. Apply tsum_le_tsum for outer sum (summability from exp series)
+  -- Helper: pointwise bound for the inner sum (for each m)
+  have term_le : ∀ (m : ℕ) (f : Fin m → ℕ),
+      (if (∀ i, 2 ≤ f i) ∧ ∑ i, f i = s then
+        c ^ s / ↑(∏ i, (f i).factorial) else 0) * ρ ^ s ≤ ∏ i, a (f i) := by
+    intro m f
+    split_ifs with h
+    · rw [div_mul_eq_mul_div]
+      push_cast [Nat.cast_prod]
+      rw [restricted_term_eq_prod h.1 h.2]
+      exact le_of_eq (Finset.prod_congr rfl fun i _ => by simp [ha_def, if_pos (h.1 i)])
+    · simp only [zero_mul]
+      exact Finset.prod_nonneg (fun i _ => ha_nn (f i))
+  -- Helper: summability of ∏ a(fi) for each m, via the same technique as tsum_pow_eq_tsum_prod
+  have h_prod_summ : ∀ m, Summable (fun f : Fin m → ℕ => ∏ i, a (f i)) := by
+    intro m
+    apply summable_of_sum_le (fun f => Finset.prod_nonneg fun i _ => ha_nn _)
+    intro u
+    classical
+    let S := Finset.image (fun p : Fin m × (Fin m → ℕ) => p.2 p.1)
+      (Finset.univ ×ˢ u) |>.sup id |>.succ |> Finset.range
+    have hu_sub : u ⊆ Fintype.piFinset (fun _ : Fin m => S) := by
+      intro f hf; simp only [Fintype.mem_piFinset]; intro i
+      simp only [S, Finset.mem_range, Nat.lt_succ_iff]
+      exact Finset.le_sup (f := id)
+        (Finset.mem_image.mpr ⟨(i, f), Finset.mem_product.mpr ⟨Finset.mem_univ _, hf⟩, rfl⟩)
+    calc ∑ f ∈ u, ∏ i, a (f i)
+        ≤ ∑ f ∈ Fintype.piFinset (fun _ : Fin m => S), ∏ i, a (f i) :=
+          Finset.sum_le_sum_of_subset_of_nonneg hu_sub
+            (fun f _ _ => Finset.prod_nonneg fun i _ => ha_nn _)
+      _ = (∑ j ∈ S, a j) ^ m := by rw [Finset.sum_pow']
+      _ ≤ (∑' j, a j) ^ m :=
+          pow_le_pow_left₀ (Finset.sum_nonneg fun j _ => ha_nn j)
+            (ha_summ.sum_le_tsum S (fun j _ => ha_nn j)) m
+  -- Helper: inner_le — the restricted inner sum * ρ^s ≤ (∑' j, a j)^m
+  have inner_le : ∀ m : ℕ,
+      (∑' f : Fin m → ℕ, if (∀ i, 2 ≤ f i) ∧ ∑ i, f i = s then
+        c ^ s / ↑(∏ i, (f i).factorial) else 0) * ρ ^ s ≤ (∑' j, a j) ^ m := by
+    intro m
+    conv_lhs => rw [← tsum_mul_right]
+    rw [tsum_pow_eq_tsum_prod ha_nn ha_summ]
+    exact ((h_prod_summ m).of_nonneg_of_le
+      (fun f => by split_ifs <;> positivity) (term_le m)).tsum_le_tsum
+      (term_le m) (h_prod_summ m)
+  -- Main: unfold A_coeff, distribute ρ^s, compare outer sums
+  unfold A_coeff
+  conv_lhs => rw [← tsum_mul_right]
+  -- Each summand on LHS: (1/m! * inner) * ρ^s ≤ (∑' j, a j)^m / m!
+  -- Main: apply tsum_le_tsum for outer sum
+  refine Summable.tsum_le_tsum (fun m => ?_) ?_ ?_
+  · -- Pointwise bound
+    have hm_pos : (0 : ℝ) < ↑m.factorial := Nat.cast_pos.mpr m.factorial_pos
+    have h1 : (1 / ↑m.factorial *
+        ∑' f : Fin m → ℕ, if (∀ i, 2 ≤ f i) ∧ ∑ i, f i = s then
+          c ^ s / ↑(∏ i, (f i).factorial) else 0) * ρ ^ s =
+        (∑' f : Fin m → ℕ, if (∀ i, 2 ≤ f i) ∧ ∑ i, f i = s then
+          c ^ s / ↑(∏ i, (f i).factorial) else 0) * ρ ^ s / ↑m.factorial := by ring
+    rw [h1]
+    exact div_le_div_of_nonneg_right (inner_le m) hm_pos.le
+  · -- LHS summability: bounded termwise by the RHS summand
+    apply Summable.of_nonneg_of_le (fun m => by positivity)
+      (fun m => by
+        have hm_pos : (0 : ℝ) < ↑m.factorial := Nat.cast_pos.mpr m.factorial_pos
+        show _ ≤ ‖(∑' j, a j) ^ m / (↑m.factorial : ℝ)‖
+        rw [Real.norm_of_nonneg (div_nonneg (pow_nonneg (tsum_nonneg ha_nn) m)
+          (Nat.cast_nonneg' m.factorial))]
+        have h1 : (1 / ↑m.factorial *
+            ∑' f : Fin m → ℕ, if (∀ i, 2 ≤ f i) ∧ ∑ i, f i = s then
+              c ^ s / ↑(∏ i, (f i).factorial) else 0) * ρ ^ s =
+            (∑' f : Fin m → ℕ, if (∀ i, 2 ≤ f i) ∧ ∑ i, f i = s then
+              c ^ s / ↑(∏ i, (f i).factorial) else 0) * ρ ^ s / ↑m.factorial := by ring
+        rw [h1]
+        exact div_le_div_of_nonneg_right (inner_le m) hm_pos.le)
+    exact (Real.summable_pow_div_factorial (∑' j, a j)).norm
+  · exact Real.summable_pow_div_factorial (∑' j, a j)
 
 private lemma A_coeff_cauchy_bound (c : ℝ) (hc : 0 < c) (s : ℕ) (ρ : ℝ) (hρ : 0 < ρ) :
     A_coeff c s * ρ ^ s ≤ Real.exp (Real.exp (c * ρ) - 1 - c * ρ) := by
