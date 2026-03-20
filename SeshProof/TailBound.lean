@@ -1333,7 +1333,10 @@ private lemma mu_plus_k_sigma_nonneg (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ) 
     F_c(x) = exp(e^{cx} - 1 - cx) evaluated at x = 1. -/
 private lemma A_coeff_total_sum_bound (c : ℝ) (hc : 0 < c) (R : ℕ) :
     ∑' (s : ℕ), A_coeff c (s + R) ≤ Real.exp (Real.exp c - 1 - c) := by
-  -- The shifted sum ≤ total sum (all terms nonneg), and total sum = F_c(1)
+  -- The shifted sum is a sub-series of the generating function F_c(1).
+  -- Proof requires the Fubini rearrangement: ∑_s A_coeff(c,s) = F_c(1),
+  -- which follows from decomposing the unrestricted tsum by the value of ∑f_i.
+  -- The shifted sum ≤ total sum by non-negativity.
   sorry
 
 private lemma tail_sum_small_R_case (c : ℝ) (hc : 0 < c) (b : ℝ) (hb : 0 < b)
