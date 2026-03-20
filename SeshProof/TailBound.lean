@@ -968,7 +968,56 @@ private lemma tailEvent_subset_union (c : ℝ) (hc : 0 < c) (n : ℕ) (k : ℝ)
     let t := mu c + k * sigma c n
     let R := r_threshold t
     tailEvent c n k ⊆ ⋃ (s : ℕ) (_ : R ≤ s), {ω : Fin n → ℕ | ∑ i, ω i = s} := by
-  sorry
+  intro t R ω hω
+  simp only [Set.mem_iUnion, Set.mem_setOf_eq]
+  have hT_ge : t ≤ T n ω := by
+    simp only [tailEvent, Set.mem_setOf_eq] at hω; linarith
+  set S := ∑ i : Fin n, ω i
+  -- Cast sum: (S : ℝ) = ∑ (ω_i : ℝ)
+  have hS_cast : (S : ℝ) = ∑ i : Fin n, (ω i : ℝ) := by
+    simp [S, Nat.cast_sum]
+  -- Key: T_n ≤ S(S-1) via ∑ x_i² ≤ (∑ x_i)²
+  have hT_le : T n ω ≤ (S : ℝ) * ((S : ℝ) - 1) := by
+    simp only [T]
+    have hsq : ∑ i : Fin n, (ω i : ℝ) ^ 2 ≤ (∑ i : Fin n, (ω i : ℝ)) ^ 2 := by
+      rw [sq, Finset.sum_mul]
+      apply Finset.sum_le_sum; intro i _; rw [sq]
+      apply mul_le_mul_of_nonneg_left _ (Nat.cast_nonneg' (ω i))
+      exact Finset.single_le_sum (f := fun j => (ω j : ℝ))
+        (fun j _ => Nat.cast_nonneg' (ω j)) (Finset.mem_univ i)
+    have hqf : ∑ i : Fin n, quadFunc (ω i) =
+        ∑ i : Fin n, ((ω i : ℝ) ^ 2 - (ω i : ℝ)) := by
+      congr 1; ext i; simp [quadFunc]; ring
+    rw [hqf, Finset.sum_sub_distrib, hS_cast]
+    linarith [hsq]
+  -- t > 0 (for c > 0, k ≥ 2)
+  have ht_pos : 0 < t := by
+    show 0 < mu c + k * sigma c n
+    have : 0 < mu c := by unfold mu; positivity
+    have : 0 ≤ k * sigma c n := by
+      apply mul_nonneg (by linarith) (by unfold sigma; exact Real.sqrt_nonneg _)
+    linarith
+  -- S ≥ 2 (since S(S-1) ≥ t > 0)
+  have hS_ge2 : 2 ≤ S := by
+    by_contra h; push_neg at h
+    have hS01 : S = 0 ∨ S = 1 := by omega
+    have hS_le1 : (S : ℝ) ≤ 1 := by exact_mod_cast (show S ≤ 1 by omega)
+    have : (S : ℝ) * ((S : ℝ) - 1) ≤ 0 := by nlinarith [Nat.cast_nonneg (α := ℝ) S]
+    linarith [le_trans hT_ge hT_le]
+  -- S(S-1) ≥ t implies S ≥ R via quadratic formula
+  have hR_le_S : R ≤ S := by
+    rw [show R = r_threshold t from rfl, r_threshold]
+    apply Nat.ceil_le.mpr
+    have h4t : 0 ≤ 1 + 4 * t := by linarith
+    have hS2 : (2 : ℝ) ≤ (S : ℝ) := by exact_mod_cast hS_ge2
+    have hsq_bound : 1 + 4 * t ≤ (2 * (S : ℝ) - 1) ^ 2 := by
+      nlinarith [le_trans hT_ge hT_le]
+    calc (1 + Real.sqrt (1 + 4 * t)) / 2
+        ≤ (1 + (2 * (S : ℝ) - 1)) / 2 := by
+          have h2S : 0 ≤ 2 * (S : ℝ) - 1 := by linarith
+          linarith [Real.sqrt_le_sqrt hsq_bound |>.trans (le_of_eq (Real.sqrt_sq h2S))]
+      _ = (S : ℝ) := by ring
+  exact ⟨S, hR_le_S, rfl⟩
 
 /-- The probability of {∑ ωᵢ = s} under the product Poisson measure is bounded
     by A_coeff c s. This is the key combinatorial step using the multinomial
