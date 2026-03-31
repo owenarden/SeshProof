@@ -25,25 +25,22 @@ Requires Lean 4.28.0 and Mathlib v4.28.0 (see `lean-toolchain` and `lakefile.tom
 | `TailBounds/Defs.lean` | Core definitions (quadFunc, T, mu, sigma, poissonProduct), algebraic identities (falling factorial decomposition, variance formula, mean/variance simplification), generating function identity. PDF Sections 3.1, 3.3. | Complete |
 | `TailBounds/PoissonMoments.lean` | Poisson factorial moments E[(X)_m] = lambda^m for m=2,3,4. Integrability, L^2 membership, Var(X(X-1)) = 4r^3 + 2r^2. | Complete |
 | `TailBounds/MeanVariance.lean` | E[T_n] = c^2, Var(T_n) = 2c^2 + 4c^3/sqrt(n), bounds on sigma^2_n. PDF Section 3.1. | Complete |
-| `TailBounds/TailBound.lean` | Lower bound (one-big-jump, Section 3.2), upper bound (union bound + generating function, Section 3.3), main theorem. Helper lemmas: `cylinder_subset_tailEvent`, `prod_measure_singleton`, `poisson_pmf_lower`. | 3 sorries: `tail_lower_bound`, `A_coeff_bound`, `tail_upper_bound` |
+| `TailBounds/TailBound.lean` | Lower bound (one-big-jump, Section 3.2), upper bound (union bound + generating function, Section 3.3), main theorem. Helper lemmas: `cylinder_subset_tailEvent`, `prod_measure_singleton`, `poisson_pmf_lower`. | 1 sorry: `prob_active_level_set_le_A_coeff` |
 | `TailBounds/Basic.lean` | Placeholder (unused). |  |
 
-## Proof roadmap (remaining sorries)
+## Proof roadmap
 
-1. ~~**`variance_quadFunc_coord`**~~ — **DONE.** Uses `measurePreserving_eval` + `variance_fun_comp`.
+All major theorems are complete. One private helper sorry remains:
 
-2. ~~**`tail_lower_bound`**~~ — **DONE.** Corrected statement: exp(-B√k·(log k + log n)). Full proof chain: `exponent_ineq_const_bound` → `exponent_ineq` → `analytic_lower_exponent_bound` → `tail_lower_bound`.
+- **`prob_active_level_set_le_A_coeff`** (TailBound.lean:1100): P({ω | activeCoordSum n ω = s}) ≤ A_coeff c s. Combinatorial Section 3.3 argument: union bound over active sets I ⊂ [n] with |I| = m, drop e^{-λ} from Poisson PMF, use C(n,m)·λˢ ≤ cˢ/m! since each coordinate ≥ 2 implies m ≤ s/2.
 
-3. ~~**`A_coeff_bound`**~~ — **DONE** (modulo 2 helpers). Decomposed into `A_coeff_nonneg` (done), `A_coeff_cauchy_bound` (sorry), `saddle_point_exponent_bound` (sorry), `saddle_point_bound` (done).
+### Completed theorems (previously sorry)
 
-4. **`tail_upper_bound`** (TailBound.lean) — Section 3.3 (CORRECTED). Statement: exp(-b·√k·log(log k)). Needs union bound P(T_n ≥ t) ≤ ∑ A_s + A_coeff_bound.
-
-### Remaining sorries (4 leaf helpers)
-
-- **`prob_level_set_le_A_coeff`**: P({∑ωᵢ=s}) ≤ A_s. Combinatorial: expand Poisson product probability as sum over configurations, bound C(n,m)·λ^s ≤ c^s. Use `PMF.toMeasure` + multinomial expansion.
-- **`union_bound_coeff`**: Combines `tailEvent_subset_union` + `prob_level_set_le_A_coeff` via `measure_iUnion_le` (countable subadditivity) + index shift. Needs measurability of level sets.
-- **`A_coeff_total_sum_bound`**: ∑ A_coeff(c,s+R) ≤ F_c(1). Use `tsum_fiberwise` or `Equiv.tsum_eq` to show ∑_s A_coeff(c,s) = F_c(1) by partitioning the unrestricted tsum by ∑f_i = s.
-- **`tail_sum_small_R_case`** (partial): Bounded-k case when R is small. Needs `A_coeff_total_sum_bound`.
+- ~~**`tail_lower_bound`**~~ — DONE. exp(-B√k·(log k + log n)) via `exponent_ineq_const_bound` → `exponent_ineq` → `analytic_lower_exponent_bound`.
+- ~~**`A_coeff_bound`**~~ — DONE. Via `A_coeff_nonneg`, `A_coeff_cauchy_bound`, `saddle_point_bound`.
+- ~~**`union_bound_coeff`**~~ — DONE. Via `tailEvent_subset_union` + `measure_iUnion_le` + index shift.
+- ~~**`tail_upper_bound`**~~ — DONE. exp(-b·√k·log(log k)).
+- ~~**`main_theorem`**~~ — DONE.
 
 ## Conventions
 
